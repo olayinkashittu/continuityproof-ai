@@ -20,8 +20,17 @@ def client(tmp_path, monkeypatch):
         override_get_connection
     )
 
-    with TestClient(app) as test_client:
+    monkeypatch.setenv(
+        "CONTINUITYPROOF_API_KEY",
+        "test-only-api-key"
+    )
+
+    with TestClient(
+        app,
+        headers={"Authorization": "Bearer test-only-api-key"}
+    ) as test_client:
         yield test_client
+
 
 
 def test_homepage(client):

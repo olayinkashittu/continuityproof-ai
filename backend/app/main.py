@@ -1,14 +1,52 @@
 
-from fastapi import FastAPI, HTTPException
+import os
+import secrets
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.database import DATABASE_PATH, get_connection, initialize_database
+
+load_dotenv()
 
 app = FastAPI(
     title="ContinuityProof AI",
     description="An AI-powered IT infrastructure recovery verification platform.",
     version="0.2.0"
 )
+
+security = HTTPBearer(auto_error=False)
+
+
+def verify_api_key(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security)
+):
+    expected_api_key = os.getenv("CONTINUITYPROOF_API_KEY")
+
+    if not expected_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured."
+        )
+
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required."
+        )
+
+    if not secrets.compare_digest(
+        credentials.credentials,
+        expected_api_key
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authentication credentials."
+        )
+
+    return True
 
 initialize_database()
 
@@ -62,7 +100,10 @@ def health_check():
 
 
 @app.post("/assets", status_code=201)
-def register_asset(asset: AssetCreate):
+def register_asset(
+    asset: AssetCreate,
+    authenticated: bool = Depends(verify_api_key)
+):
     connection = get_connection()
 
     try:
@@ -111,7 +152,10 @@ def register_asset(asset: AssetCreate):
 
 
 @app.get("/assets/{asset_id}")
-def get_asset(asset_id: int):
+def get_asset(
+    asset_id: int,
+    authenticated: bool = Depends(verify_api_key)
+):
     connection = get_connection()
 
     try:
@@ -132,7 +176,11 @@ def get_asset(asset_id: int):
         connection.close()
 
 @app.put("/assets/{asset_id}")
-def update_asset(asset_id: int, asset: AssetCreate):
+def update_asset(
+    asset_id: int,
+    asset: AssetCreate,
+  _: bool = Depends(verify_api_key)
+):
     connection = get_connection()
 
     try:
@@ -197,7 +245,9 @@ def update_asset(asset_id: int, asset: AssetCreate):
         connection.close()
 
 @app.get("/assets")
-def list_assets():
+def list_assets(
+    authenticated: bool = Depends(verify_api_key)
+):
     connection = get_connection()
 
     try:
@@ -212,7 +262,10 @@ def list_assets():
 
 
 @app.delete("/assets/{asset_id}")
-def delete_asset(asset_id: int):
+def delete_asset(
+    asset_id: int,
+    authenticated: bool = Depends(verify_api_key)
+):
     connection = get_connection()
 
     try:
