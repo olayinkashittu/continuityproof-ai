@@ -1,4 +1,5 @@
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -11,6 +12,7 @@ def get_connection(database_path=None):
 
     connection = sqlite3.connect(database_path)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
 
     return connection
 
@@ -31,7 +33,74 @@ def initialize_database(database_path=None):
             )
         """)
 
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_id INTEGER NOT NULL,
+                collector TEXT NOT NULL,
+                collection_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                collected_at TEXT NOT NULL,
+                evidence_data TEXT NOT NULL,
+                FOREIGN KEY (asset_id)
+                    REFERENCES assets(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_evidence_asset_id
+            ON evidence(asset_id)
+        """)
+
         connection.commit()
+
+    finally:
+        connection.close()
+
+
+def save_evidence(
+    asset_id,
+    collector,
+    collection_type,
+    status,
+    collected_at,
+    evidence_data,
+    database_path=None
+):
+    connection = get_connection(database_path)
+
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO evidence (
+                asset_id,
+                collector,
+                collection_type,
+                status,
+                collected_at,
+                evidence_data
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset_id,
+                collector,
+                collection_type,
+                status,
+                collected_at,
+                json.dumps(evidence_data)
+            )
+        )
+
+        connection.commit()
+
+        saved_evidence = connection.execute(
+            "SELECT * FROM evidence WHERE id = ?",
+            (cursor.lastrowid,)
+        ).fetchone()
+
+        return dict(saved_evidence)
 
     finally:
         connection.close()
