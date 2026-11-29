@@ -1,0 +1,336 @@
+
+import json
+from datetime import datetime, timezone
+
+
+def _decode_evidence_data(raw_data):
+    """Decode stored evidence JSON without inventing missing information."""
+    if isinstance(raw_data, dict):
+        return raw_data
+
+    if isinstance(raw_data, str):
+        try:
+            decoded = json.loads(raw_data)
+            return decoded if isinstance(decoded, dict) else {}
+        except (json.JSONDecodeError, TypeError):
+            return {}
+
+    return {}
+
+
+def _normalise_status(value):
+    """Normalise a service status for consistent rule evaluation."""
+    if not isinstance(value, str):
+        return "unknown"
+
+    return value.strip().lower()
+
+
+def _parse_timestamp(value):
+    """Parse an ISO timestamp, returning None when it is invalid."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+
+        return parsed
+    except ValueError:
+        return None
+
+
+def assess_recovery_readiness(asset, evidence_records):
+    """
+    Produce a deterministic, read-only recovery-readiness assessment.
+
+    This function does not modify assets, evidence, services,
+    configurations, or infrastructure.
+
+    Evidence collection status and recovery verification are
+    treated as separate concepts.
+    """
+    asset = dict(asset)
+    records = [dict(record) for record in evidence_records]
+
+    findings = []
+    risks = []
+    recommendations = []
+    service_observations = {}
+
+    if not records:
+        return {
+            "asset": {
+                "id": asset.get("id"),
+                "asset_name": asset.get("asset_name"),
+                "hostname": asset.get("hostname"),
+                "operating_system": asset.get("operating_system"),
+                "environment": asset.get("environment"),
+            },
+            "assessment_status": "insufficient_evidence",
+            "confidence": "Insufficient Evidence",
+            "evidence_summary": {
+                "records_received": 0,
+                "successful_records": 0,
+                "failed_records": 0,
+                "collection_types": [],
+                "timestamps": [],
+            },
+            "service_health": [],
+            "dependency_analysis": [
+                {
+                    "dependency": "Active Directory depends on DNS",
+                    "status": "not_assessed",
+                    "explanation": (
+                        "No evidence was supplied to verify "
+                        "the relevant services or dependency."
+                    ),
+                }
+            ],
+            "findings": [
+                "No evidence records are available for this asset."
+            ],
+            "risks": [
+                "Recovery readiness cannot be established without evidence."
+            ],
+            "recommendations": [
+                "Collect authorised evidence from the relevant infrastructure systems.",
+                "Obtain documented backup and recovery-test results.",
+            ],
+            "recovery_verified": False,
+            "limitations": [
+                "No infrastructure evidence was available.",
+                "No completed and verified recovery test was supplied.",
+            ],
+            "disclaimer": (
+                "This assessment evaluates available evidence only. "
+                "It does not prove successful disaster recovery."
+            ),
+        }
+
+    successful_records = 0
+    failed_records = 0
+    collection_types = set()
+    timestamps = []
+
+    for record in records:
+        record_status = _normalise_status(record.get("status"))
+
+        if record_status == "success":
+            successful_records += 1
+        else:
+            failed_records += 1
+
+        collection_type = record.get("collection_type")
+
+        if isinstance(collection_type, str):
+            collection_types.add(collection_type)
+
+        collected_at = record.get("collected_at")
+
+        if collected_at:
+            timestamps.append(collected_at)
+
+        evidence_data = _decode_evidence_data(
+            record.get("evidence_data")
+        )
+
+        services = evidence_data.get("services", [])
+
+        if not isinstance(services, list):
+            findings.append(
+                "A record contains an invalid service evidence structure."
+            )
+            continue
+
+        for service in services:
+            if not isinstance(service, dict):
+                continue
+
+            name = service.get("name")
+
+            if not isinstance(name, str) or not name.strip():
+                continue
+
+            normalised_name = name.strip().lower()
+            status = _normalise_status(service.get("status"))
+
+            service_observations.setdefault(
+                normalised_name, []
+            ).append({
+                "name": name.strip(),
+                "status": status,
+                "evidence_id": record.get("id"),
+                "collection_type": record.get("collection_type"),
+                "collected_at": collected_at,
+            })
+
+    service_health = []
+
+    for service_name, observations in sorted(
+        service_observations.items()
+    ):
+        statuses = sorted({
+            observation["status"]
+            for observation in observations
+        })
+
+        if "stopped" in statuses or "failed" in statuses:
+            health_status = "failure_observed"
+            risks.append(
+                f"{service_name.upper()} has evidence of a stopped or failed state."
+            )
+            recommendations.append(
+                f"Ask an authorised administrator to investigate "
+                f"{service_name.upper()} and assess its recovery impact."
+            )
+
+        elif all(status == "running" for status in statuses):
+            health_status = "running_observed"
+
+        else:
+            health_status = "inconclusive"
+            findings.append(
+                f"{service_name.upper()} has incomplete or inconsistent status evidence."
+            )
+
+        service_health.append({
+            "service": observations[-1]["name"],
+            "status": health_status,
+            "observations": observations,
+        })
+
+    # Active Directory depends on DNS. This is a known
+    # dependency rule, not proof that either service works.
+    ad_observations = service_observations.get(
+        "active directory", []
+    )
+    dns_observations = service_observations.get("dns", [])
+
+    if ad_observations and dns_observations:
+        dns_statuses = {
+            item["status"] for item in dns_observations
+        }
+
+        if "stopped" in dns_statuses or "failed" in dns_statuses:
+            dependency_status = "risk_identified"
+            risks.append(
+                "DNS has evidence of failure, creating a potential "
+                "dependency risk for Active Directory."
+            )
+        elif dns_statuses == {"running"}:
+            dependency_status = "dns_running_observed"
+        else:
+            dependency_status = "inconclusive"
+
+        dependency_explanation = (
+            "Active Directory depends on DNS. The available DNS "
+            "service observations do not establish successful "
+            "domain resolution, authentication, or recovery."
+        )
+
+    elif ad_observations and not dns_observations:
+        dependency_status = "missing_dns_evidence"
+        dependency_explanation = (
+            "Active Directory evidence exists, but no DNS service "
+            "evidence was supplied to assess this dependency."
+        )
+        risks.append(
+            "DNS dependency evidence is missing for Active Directory."
+        )
+
+    else:
+        dependency_status = "not_assessed"
+        dependency_explanation = (
+            "Active Directory service evidence was not supplied. "
+            "Its operational state and DNS dependency could not be assessed."
+        )
+
+    dependency_analysis = [{
+        "dependency": "Active Directory depends on DNS",
+        "status": dependency_status,
+        "explanation": dependency_explanation,
+    }]
+
+    # Do not apply an arbitrary evidence-age threshold.
+    # Report timestamp validity without claiming freshness.
+    timestamp_assessment = []
+
+    for timestamp in timestamps:
+        parsed = _parse_timestamp(timestamp)
+
+        timestamp_assessment.append({
+            "timestamp": timestamp,
+            "valid": parsed is not None,
+            "freshness": "not_evaluated",
+        })
+
+    if failed_records:
+        findings.append(
+            f"{failed_records} evidence record(s) did not report successful collection."
+        )
+
+    if not any(
+        item["status"] == "failure_observed"
+        for item in service_health
+    ) and not findings:
+        findings.append(
+            "No service failure was identified in the supplied evidence."
+        )
+
+    recommendations.append(
+        "Obtain documented backup results and evidence of a completed recovery test."
+    )
+
+    recommendations.append(
+        "Perform recovery rehearsals in an isolated environment "
+        "with authorised administrator oversight."
+    )
+
+    limitations = [
+        "Evidence collection success does not prove infrastructure recovery.",
+        "Evidence freshness has not been evaluated against an approved policy.",
+        "Only explicitly supplied service observations were assessed.",
+        "No successful recovery claim can be made without a completed and verified recovery test.",
+    ]
+
+    if any(
+        record.get("collection_type") == "simulated"
+        for record in records
+    ):
+        limitations.append(
+            "One or more evidence records are simulated and do not represent live infrastructure inspection."
+        )
+
+    return {
+        "asset": {
+            "id": asset.get("id"),
+            "asset_name": asset.get("asset_name"),
+            "hostname": asset.get("hostname"),
+            "operating_system": asset.get("operating_system"),
+            "environment": asset.get("environment"),
+        },
+        "assessment_status": "assessment_completed",
+        "confidence": "Insufficient Evidence",
+        "evidence_summary": {
+            "records_received": len(records),
+            "successful_records": successful_records,
+            "failed_records": failed_records,
+            "collection_types": sorted(collection_types),
+            "timestamps": timestamp_assessment,
+        },
+        "service_health": service_health,
+        "dependency_analysis": dependency_analysis,
+        "findings": findings,
+        "risks": risks,
+        "recommendations": recommendations,
+        "recovery_verified": False,
+        "limitations": limitations,
+        "disclaimer": (
+            "This assessment evaluates available evidence only. "
+            "It does not prove successful disaster recovery. "
+            "Recommendations require authorised administrator review."
+        ),
+    }
