@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timezone
 
+from backend.app.recovery.freshness import evaluate_evidence_freshness
 
 def _decode_evidence_data(raw_data):
     """Decode stored evidence JSON without inventing missing information."""
@@ -42,7 +43,12 @@ def _parse_timestamp(value):
         return None
 
 
-def assess_recovery_readiness(asset, evidence_records):
+def assess_recovery_readiness(
+    asset,
+    evidence_records,
+    max_age_days=None,
+    reference_time=None,
+):
     """
     Produce a deterministic, read-only recovery-readiness assessment.
 
@@ -254,17 +260,26 @@ def assess_recovery_readiness(asset, evidence_records):
         "explanation": dependency_explanation,
     }]
 
-    # Do not apply an arbitrary evidence-age threshold.
-    # Report timestamp validity without claiming freshness.
+        # Evaluate evidence freshness only when an approved
+    # freshness policy has been supplied.
     timestamp_assessment = []
 
     for timestamp in timestamps:
         parsed = _parse_timestamp(timestamp)
 
+        freshness_result = evaluate_evidence_freshness(
+            collected_at=timestamp,
+            max_age_days=max_age_days,
+            reference_time=reference_time,
+        )
+
         timestamp_assessment.append({
             "timestamp": timestamp,
             "valid": parsed is not None,
-            "freshness": "not_evaluated",
+            "freshness": freshness_result["status"],
+            "age_days": freshness_result["age_days"],
+            "max_age_days": freshness_result["max_age_days"],
+            "explanation": freshness_result["explanation"],
         })
 
     if failed_records:
