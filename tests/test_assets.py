@@ -5,12 +5,19 @@ from fastapi.testclient import TestClient
 from backend.app.database import initialize_database
 from backend.app.main import app, get_connection
 
-
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     test_database = tmp_path / "test_continuityproof.db"
 
-    initialize_database(test_database)
+    monkeypatch.setenv(
+        "CONTINUITYPROOF_API_KEY",
+        "test-only-api-key"
+    )
+
+    initialize_database(
+        test_database,
+        admin_token="test-only-api-key"
+    )
 
     def override_get_connection():
         return get_connection(test_database)
@@ -20,18 +27,11 @@ def client(tmp_path, monkeypatch):
         override_get_connection
     )
 
-    monkeypatch.setenv(
-        "CONTINUITYPROOF_API_KEY",
-        "test-only-api-key"
-    )
-
     with TestClient(
         app,
         headers={"Authorization": "Bearer test-only-api-key"}
     ) as test_client:
         yield test_client
-
-
 
 def test_homepage(client):
     response = client.get("/")
@@ -189,7 +189,7 @@ def test_reject_invalid_environment(client):
 def test_normalize_environment_to_lowercase(client):
     asset_data = {
         "asset_name": "NovaSol Test Server",
-        "asset_type": "Windows Server",
+        "asset_type": "Windows Server", 
         "hostname": "NS-UPPER01",
         "operating_system": "Windows Server 2022",
         "environment": "PRODUCTION"

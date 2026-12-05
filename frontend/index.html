@@ -1,0 +1,269 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ContinuityProof AI | Recovery Dashboard</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f1f4f8;
+            color: #172033;
+        }
+        header {
+            background: #102b50;
+            color: white;
+            padding: 24px 5%;
+        }
+        header h1 { margin: 0 0 8px; }
+        header p { margin: 0; color: #c8d8ed; }
+        main {
+            max-width: 1150px;
+            margin: 28px auto;
+            padding: 0 20px;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 18px;
+        }
+        .panel {
+            background: white;
+            padding: 22px;
+            border-radius: 10px;
+            margin-bottom: 18px;
+            box-shadow: 0 2px 8px #17203312;
+        }
+        h2 { font-size: 18px; margin-top: 0; }
+        input {
+            display: block;
+            width: 100%;
+            padding: 11px;
+            margin: 10px 0;
+            border: 1px solid #ccd5e0;
+            border-radius: 6px;
+        }
+        button {
+            padding: 10px 15px;
+            background: #1761b1;
+            color: white;
+            border: 0;
+            border-radius: 6px;
+            cursor: pointer;
+            margin: 4px 3px 4px 0;
+        }
+        button:hover { background: #104982; }
+        .status { font-weight: bold; }
+        .asset {
+            border-top: 1px solid #e1e6ed;
+            padding: 14px 0;
+        }
+        pre {
+            background: #101b2b;
+            color: #dce8f6;
+            padding: 16px;
+            border-radius: 8px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        footer {
+            text-align: center;
+            color: #64748b;
+            padding: 25px;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>ContinuityProof AI</h1>
+    <p>IT Infrastructure Recovery Verification Platform</p>
+</header>
+
+<main>
+    <section class="panel">
+        <h2>Backend connection</h2>
+        <input id="apiKey" type="password" placeholder="Enter your API key">
+        <button onclick="connectBackend()">Connect to backend</button>
+        <p id="connectionStatus" class="status">Not connected</p>
+    </section>
+
+    <div class="grid">
+        <section class="panel">
+            <h2>Infrastructure assets</h2>
+            <h3 id="assetCount">—</h3>
+            <p>Registered assets</p>
+        </section>
+        <section class="panel">
+            <h2>Recovery verification</h2>
+            <p>Collect evidence and assess recovery readiness for registered assets.</p>
+        </section>
+    </div>
+
+    <section class="panel">
+        <h2>Register infrastructure asset</h2>
+        <input id="assetName" placeholder="Asset name">
+        <input id="assetType" placeholder="Asset type (e.g. Windows Server)">
+        <input id="hostname" placeholder="Hostname">
+        <input id="operatingSystem" placeholder="Operating system">
+        <button onclick="registerAsset()">Register asset</button>
+    </section>
+
+    <section class="panel">
+        <h2>Registered assets</h2>
+        <button onclick="loadAssets()">Refresh assets</button>
+        <div id="assetList">Connect to the backend to load assets.</div>
+    </section>
+
+    <section class="panel">
+        <h2>Evidence and recovery assessment results</h2>
+        <pre id="results">Your results will appear here.</pre>
+    </section>
+</main>
+
+<footer>
+    ContinuityProof AI — Local prototype
+</footer>
+
+<script>
+    let apiKey = "";
+
+    async function apiRequest(url, options = {}) {
+        const response = await fetch(url, {
+            ...options,
+            headers: {
+                "Authorization": "Bearer " + apiKey,
+                ...(options.body ? {"Content-Type": "application/json"} : {}),
+                ...(options.headers || {})
+            }
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.detail || "Request failed");
+        }
+
+        return data;
+    }
+
+    async function connectBackend() {
+        try {
+            apiKey = document.getElementById("apiKey").value.trim();
+
+            if (!apiKey) {
+                throw new Error("Please enter your API key.");
+            }
+
+            await apiRequest("/health");
+
+            document.getElementById("connectionStatus").textContent =
+                "Connected successfully";
+
+            await loadAssets();
+        } catch (error) {
+            document.getElementById("connectionStatus").textContent =
+                "Connection failed: " + error.message;
+        }
+    }
+
+    async function loadAssets() {
+        try {
+            const assets = await apiRequest("/assets");
+
+            document.getElementById("assetCount").textContent =
+                assets.length;
+
+            const container = document.getElementById("assetList");
+            container.replaceChildren();
+
+            if (assets.length === 0) {
+                container.textContent = "No assets registered yet.";
+                return;
+            }
+
+            assets.forEach(asset => {
+                const item = document.createElement("div");
+                item.className = "asset";
+
+                const heading = document.createElement("strong");
+                heading.textContent = asset.asset_name;
+
+                const details = document.createElement("p");
+                details.textContent =
+                    asset.asset_type + " | " +
+                    (asset.hostname || "No hostname");
+
+                const collectButton = document.createElement("button");
+                collectButton.textContent = "Collect evidence";
+                collectButton.onclick = () => collectEvidence(asset.id);
+
+                const assessButton = document.createElement("button");
+                assessButton.textContent = "Assess recovery";
+                assessButton.onclick = () => assessRecovery(asset.id);
+
+                item.append(heading, details, collectButton, assessButton);
+                container.appendChild(item);
+            });
+        } catch (error) {
+            document.getElementById("assetList").textContent = error.message;
+        }
+    }
+
+    async function registerAsset() {
+        try {
+            const asset = {
+                asset_name: document.getElementById("assetName").value.trim(),
+                asset_type: document.getElementById("assetType").value.trim(),
+                hostname: document.getElementById("hostname").value.trim(),
+                operating_system:
+                    document.getElementById("operatingSystem").value.trim(),
+                environment: "testing"
+            };
+
+            const result = await apiRequest("/assets", {
+                method: "POST",
+                body: JSON.stringify(asset)
+            });
+
+            showResults(result);
+            await loadAssets();
+        } catch (error) {
+            alert("Registration failed: " + error.message);
+        }
+    }
+
+    async function collectEvidence(id) {
+        try {
+            const result = await apiRequest(
+                `/assets/${id}/evidence/collect`,
+                { method: "POST" }
+            );
+            showResults(result);
+        } catch (error) {
+            alert("Evidence collection failed: " + error.message);
+        }
+    }
+
+    async function assessRecovery(id) {
+        try {
+            const result = await apiRequest(
+                `/assets/${id}/recovery-assessment`
+            );
+            showResults(result);
+        } catch (error) {
+            alert("Assessment failed: " + error.message);
+        }
+    }
+
+    function showResults(data) {
+        document.getElementById("results").textContent =
+            JSON.stringify(data, null, 2);
+    }
+</script>
+
+</body>
+</html>

@@ -1,4 +1,6 @@
 
+
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -17,10 +19,21 @@ def get_connection(database_path=None):
     return connection
 
 
-def initialize_database(database_path=None):
+def initialize_database(database_path=None, admin_token=None):
     connection = get_connection(database_path)
 
     try:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                role TEXT NOT NULL DEFAULT 'user',
+                token_hash TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         connection.execute("""
             CREATE TABLE IF NOT EXISTS assets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,12 +61,58 @@ def initialize_database(database_path=None):
             )
         """)
 
+        asset_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(assets)"
+            ).fetchall()
+        }
+
+        if "owner_id" not in asset_columns:
+            connection.execute("""
+                ALTER TABLE assets
+                ADD COLUMN owner_id INTEGER REFERENCES users(id)
+            """)
+
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evidence_asset_id
             ON evidence(asset_id)
         """)
 
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_assets_owner_id
+            ON assets(owner_id)
+        """)
+
+        if admin_token:
+            token_hash = hashlib.sha256(
+                admin_token.encode("utf-8")
+            ).hexdigest()
+
+            connection.execute("""
+                INSERT INTO users (username, role, token_hash)
+                VALUES ('admin', 'admin', ?)
+                ON CONFLICT(username) DO UPDATE SET
+                    token_hash = excluded.token_hash,
+                    role = 'admin',
+                    is_active = 1
+            """, (token_hash,))
+
+            admin = connection.execute(
+                "SELECT id FROM users WHERE username = 'admin'"
+            ).fetchone()
+
+            connection.execute("""
+                UPDATE assets
+                SET owner_id = ?
+                WHERE owner_id IS NULL
+            """, (admin["id"],))
+
         connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
 
     finally:
         connection.close()

@@ -38,7 +38,7 @@ def test_assessment_without_evidence_reports_insufficient_evidence(
 ):
     result = assess_recovery_readiness(test_asset, [])
 
-    assert result["confidence"] == "Insufficient Evidence"
+    assert result["confidence"] == 0
     assert result["recovery_verified"] is False
     assert result["evidence_summary"]["records_received"] == 0
     assert result["assessment_status"] == "insufficient_evidence"
@@ -56,7 +56,8 @@ def test_dns_running_does_not_prove_active_directory_recovery(
 
     assert result["recovery_verified"] is False
     assert result["dependency_analysis"][0]["status"] == "not_assessed"
-    assert result["confidence"] == "Insufficient Evidence"
+    assert isinstance(result["confidence"], int)
+    assert 0 <= result["confidence"] <= 100
 
 def test_stopped_dns_identifies_active_directory_dependency_risk(
     test_asset,

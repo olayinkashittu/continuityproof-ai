@@ -9,7 +9,10 @@ from backend.app.main import app, get_connection
 def client(tmp_path, monkeypatch):
     test_database = tmp_path / "test_recovery_endpoint.db"
 
-    initialize_database(test_database)
+    initialize_database(
+    test_database,
+    admin_token="test-only-api-key"
+)
 
     def override_get_connection():
         return get_connection(test_database)
@@ -73,7 +76,7 @@ def test_recovery_assessment_handles_asset_without_evidence(client):
     )
 
     assert response.status_code == 200
-    assert response.json()["confidence"] == "Insufficient Evidence"
+    assert response.json()["confidence"] == 0
     assert response.json()["recovery_verified"] is False
 
 
@@ -106,7 +109,8 @@ def test_recovery_assessment_uses_stored_evidence(client):
 
     assessment = response.json()
 
-    assert assessment["confidence"] == "Insufficient Evidence"
+    assert isinstance(assessment["confidence"], int)
+    assert 0 <= assessment["confidence"] <= 100
     assert assessment["recovery_verified"] is False
     assert any(
     service["service"] == "Windows Update"

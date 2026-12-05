@@ -75,8 +75,9 @@ def assess_recovery_readiness(
                 "operating_system": asset.get("operating_system"),
                 "environment": asset.get("environment"),
             },
+            
             "assessment_status": "insufficient_evidence",
-            "confidence": "Insufficient Evidence",
+            "confidence": 0,
             "evidence_summary": {
                 "records_received": 0,
                 "successful_records": 0,
@@ -84,6 +85,7 @@ def assess_recovery_readiness(
                 "collection_types": [],
                 "timestamps": [],
             },
+
             "service_health": [],
             "dependency_analysis": [
                 {
@@ -282,6 +284,63 @@ def assess_recovery_readiness(
             "explanation": freshness_result["explanation"],
         })
 
+
+    # Calculate evidence-based assessment confidence.
+    # This score is not a prediction of recovery success.
+
+    collection_score = (
+        successful_records / len(records)
+    ) * 25
+
+    # Simulated or unrecognised sources receive no
+    # source-reliability credit.
+    source_score = (
+        25
+        if collection_types
+        and collection_types == {"live"}
+        else 0
+    )
+
+    # Assess service coverage without assuming that
+    # unobserved services are healthy.
+    if asset.get("asset_type") == "Active Directory":
+        required_services = {"active directory", "dns"}
+        observed_services = set(service_observations)
+        coverage_score = (
+            len(required_services & observed_services)
+            / len(required_services)
+        ) * 25
+    else:
+        coverage_score = (
+            25 if service_observations else 0
+        )
+
+    # Exclude freshness when no approved policy exists.
+    freshness_scores = [
+        1 if item["freshness"] == "current" else 0
+        for item in timestamp_assessment
+    ]
+
+    scoring_dimensions = [
+        collection_score,
+        source_score,
+        coverage_score,
+    ]
+
+    if max_age_days is not None:
+        freshness_score = (
+            sum(freshness_scores) / len(freshness_scores) * 25
+            if freshness_scores
+            else 0
+        )
+        scoring_dimensions.append(freshness_score)
+
+    confidence_score = round(
+        sum(scoring_dimensions)
+        / (len(scoring_dimensions) * 25)
+        * 100
+    )
+
     if failed_records:
         findings.append(
             f"{failed_records} evidence record(s) did not report successful collection."
@@ -328,7 +387,7 @@ def assess_recovery_readiness(
             "environment": asset.get("environment"),
         },
         "assessment_status": "assessment_completed",
-        "confidence": "Insufficient Evidence",
+        "confidence": confidence_score,
         "evidence_summary": {
             "records_received": len(records),
             "successful_records": successful_records,

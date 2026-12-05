@@ -2,6 +2,7 @@
 import os
 import secrets
 import json 
+import hashlib
 
 from backend.app.collectors.windows_server import collect_windows_server_evidence
 from backend.app.database import save_evidence
@@ -22,8 +23,14 @@ app = FastAPI(
     version="0.2.0"
 )
 
-security = HTTPBearer(auto_error=False)
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "ContinuityProof AI backend"
+    }
 
+security = HTTPBearer(auto_error=False)
 
 def verify_api_key(
     credentials: HTTPAuthorizationCredentials | None = Depends(security)
@@ -51,9 +58,36 @@ def verify_api_key(
             detail="Invalid authentication credentials."
         )
 
-    return True
+    token_hash = hashlib.sha256(
+        credentials.credentials.encode("utf-8")
+    ).hexdigest()
 
-initialize_database()
+    connection = get_connection()
+
+    try:
+        user = connection.execute(
+            """
+            SELECT id FROM users
+            WHERE token_hash = ?
+            AND is_active = 1
+            """,
+            (token_hash,)
+        ).fetchone()
+
+        if user is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Authenticated user not found or inactive."
+            )
+
+        return user["id"]
+
+    finally:
+        connection.close()
+
+initialize_database(
+    admin_token=os.getenv("CONTINUITYPROOF_API_KEY")
+)
 
 
 class AssetCreate(BaseModel):
@@ -95,23 +129,14 @@ def home():
         "status": "running"
     }
 
-
-@app.get("/health")
-def health_check():
-    return {
-        "status": "healthy",
-        "service": "ContinuityProof AI backend"
-    }
-
 @app.post("/assets", status_code=201)
 def register_asset(
     asset: AssetCreate,
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
-        # Prevent duplicate hostnames
         if asset.hostname and asset.hostname.strip():
             existing_asset = connection.execute(
                 """
@@ -129,16 +154,23 @@ def register_asset(
 
         cursor = connection.execute(
             """
-            INSERT INTO assets
-            (asset_name, asset_type, hostname, operating_system, environment)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO assets (
+                asset_name,
+                asset_type,
+                hostname,
+                operating_system,
+                environment,
+                owner_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 asset.asset_name,
                 asset.asset_type,
                 asset.hostname,
                 asset.operating_system,
-                asset.environment
+                asset.environment,
+                user_id
             )
         )
 
@@ -154,18 +186,20 @@ def register_asset(
     finally:
         connection.close()
 
-
 @app.get("/assets/{asset_id}")
 def get_asset(
     asset_id: int,
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
         asset = connection.execute(
-            "SELECT * FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            SELECT * FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         ).fetchone()
 
         if asset is None:
@@ -183,14 +217,17 @@ def get_asset(
 def update_asset(
     asset_id: int,
     asset: AssetCreate,
-  _: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
         existing_asset = connection.execute(
-            "SELECT id FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            SELECT * FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         ).fetchone()
 
         if existing_asset is None:
@@ -199,7 +236,6 @@ def update_asset(
                 detail="Asset not found."
             )
 
-        # Prevent another asset from using the same hostname
         if asset.hostname and asset.hostname.strip():
             duplicate = connection.execute(
                 """
@@ -224,7 +260,7 @@ def update_asset(
                 hostname = ?,
                 operating_system = ?,
                 environment = ?
-            WHERE id = ?
+            WHERE id = ? AND owner_id = ?
             """,
             (
                 asset.asset_name,
@@ -232,15 +268,16 @@ def update_asset(
                 asset.hostname,
                 asset.operating_system,
                 asset.environment,
-                asset_id
+                asset_id,
+                user_id
             )
         )
 
         connection.commit()
 
         updated_asset = connection.execute(
-            "SELECT * FROM assets WHERE id = ?",
-            (asset_id,)
+            "SELECT * FROM assets WHERE id = ? AND owner_id = ?",
+            (asset_id, user_id)
         ).fetchone()
 
         return dict(updated_asset)
@@ -250,13 +287,18 @@ def update_asset(
 
 @app.get("/assets")
 def list_assets(
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
         assets = connection.execute(
-            "SELECT * FROM assets ORDER BY id"
+            """
+            SELECT * FROM assets
+            WHERE owner_id = ?
+            ORDER BY id
+            """,
+            (user_id,)
         ).fetchall()
 
         return [dict(asset) for asset in assets]
@@ -264,18 +306,20 @@ def list_assets(
     finally:
         connection.close()
 
-
 @app.delete("/assets/{asset_id}")
 def delete_asset(
     asset_id: int,
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
         existing_asset = connection.execute(
-            "SELECT id FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            SELECT id FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         ).fetchone()
 
         if existing_asset is None:
@@ -285,8 +329,11 @@ def delete_asset(
             )
 
         connection.execute(
-            "DELETE FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            DELETE FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         )
 
         connection.commit()
@@ -302,15 +349,17 @@ def delete_asset(
 @app.post("/assets/{asset_id}/evidence/collect", status_code=201)
 def collect_asset_evidence(
     asset_id: int,
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
-    # Confirm that the asset exists
     connection = get_connection()
 
     try:
         asset = connection.execute(
-            "SELECT id FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            SELECT * FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         ).fetchone()
 
         if asset is None:
@@ -319,13 +368,19 @@ def collect_asset_evidence(
                 detail="Asset not found."
             )
 
+        asset = dict(asset)
+
     finally:
         connection.close()
 
-    # Collect simulated Windows Server evidence
     collected = collect_windows_server_evidence()
 
-    # Save the evidence against the registered asset
+    collected["evidence"]["hostname"] = asset["hostname"]
+    collected["evidence"]["operating_system"] = (
+        asset["operating_system"]
+        or collected["evidence"]["operating_system"]
+    )
+    collected["evidence"]["environment"] = asset["environment"]
 
     saved = save_evidence(
         asset_id=asset_id,
@@ -339,17 +394,22 @@ def collect_asset_evidence(
     saved["evidence_data"] = json.loads(saved["evidence_data"])
 
     return saved
+
+
 @app.get("/assets/{asset_id}/recovery-assessment")
 def get_asset_recovery_assessment(
     asset_id: int,
-    authenticated: bool = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key)
 ):
     connection = get_connection()
 
     try:
         asset_row = connection.execute(
-            "SELECT * FROM assets WHERE id = ?",
-            (asset_id,)
+            """
+            SELECT * FROM assets
+            WHERE id = ? AND owner_id = ?
+            """,
+            (asset_id, user_id)
         ).fetchone()
 
         if asset_row is None:
@@ -374,3 +434,15 @@ def get_asset_recovery_assessment(
         connection.close()
 
     return assess_recovery_readiness(asset, evidence_records)
+
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+
+app.mount(
+    "/dashboard",
+    StaticFiles(
+        directory=Path(__file__).resolve().parents[2] / "frontend",
+        html=True
+    ),
+    name="frontend"
+)

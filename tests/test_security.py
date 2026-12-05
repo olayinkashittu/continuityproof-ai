@@ -6,12 +6,14 @@ from backend.app.database import initialize_database
 from backend.app.main import app, get_connection
 
 
-
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     test_database = tmp_path / "test_security.db"
 
-    initialize_database(test_database)
+    initialize_database(
+        test_database,
+        admin_token="test-only-api-key"
+    )
 
     def override_get_connection():
         return get_connection(test_database)
@@ -32,6 +34,7 @@ def client(tmp_path, monkeypatch):
     ) as test_client:
         yield test_client
 
+
 def test_assets_requires_authentication(client):
     with TestClient(app) as unauthenticated_client:
         response = unauthenticated_client.get("/assets")
@@ -48,7 +51,6 @@ def test_assets_rejects_invalid_api_key(client):
 
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid authentication credentials."
-
 
 
 def test_sql_injection_is_treated_as_data(client):
@@ -74,6 +76,8 @@ def test_sql_injection_is_treated_as_data(client):
         asset["asset_name"] == malicious_input
         for asset in list_response.json()
     )
+
+
 def test_assets_endpoint_returns_list(client):
     response = client.get("/assets")
 
