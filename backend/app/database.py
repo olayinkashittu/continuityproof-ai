@@ -1,5 +1,4 @@
 
-
 import hashlib
 import json
 import sqlite3
@@ -23,17 +22,34 @@ def initialize_database(database_path=None, admin_token=None):
     connection = get_connection(database_path)
 
     try:
+        # Create users table
         connection.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL DEFAULT 'user',
                 token_hash TEXT NOT NULL,
+                password_hash TEXT,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
+        # Add password_hash to existing databases if missing
+        user_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(users)"
+            ).fetchall()
+        }
+
+        if "password_hash" not in user_columns:
+            connection.execute("""
+                ALTER TABLE users
+                ADD COLUMN password_hash TEXT
+            """)
+
+        # Create assets table
         connection.execute("""
             CREATE TABLE IF NOT EXISTS assets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,6 +62,7 @@ def initialize_database(database_path=None, admin_token=None):
             )
         """)
 
+        # Create evidence table
         connection.execute("""
             CREATE TABLE IF NOT EXISTS evidence (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +78,7 @@ def initialize_database(database_path=None, admin_token=None):
             )
         """)
 
+        # Add owner_id to existing assets tables if missing
         asset_columns = {
             row["name"]
             for row in connection.execute(
@@ -74,6 +92,7 @@ def initialize_database(database_path=None, admin_token=None):
                 ADD COLUMN owner_id INTEGER REFERENCES users(id)
             """)
 
+        # Create database indexes
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evidence_asset_id
             ON evidence(asset_id)
@@ -84,6 +103,7 @@ def initialize_database(database_path=None, admin_token=None):
             ON assets(owner_id)
         """)
 
+        # Create or update the admin user
         if admin_token:
             token_hash = hashlib.sha256(
                 admin_token.encode("utf-8")
@@ -102,6 +122,7 @@ def initialize_database(database_path=None, admin_token=None):
                 "SELECT id FROM users WHERE username = 'admin'"
             ).fetchone()
 
+            # Assign unowned assets to the admin
             connection.execute("""
                 UPDATE assets
                 SET owner_id = ?
