@@ -5,31 +5,51 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ContinuityProof AI | Recovery Dashboard</title>
+
     <style>
-        * { box-sizing: border-box; }
+        * {
+            box-sizing: border-box;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
         body {
             margin: 0;
             font-family: Arial, sans-serif;
             background: #f1f4f8;
             color: #172033;
         }
+
         header {
             background: #102b50;
             color: white;
             padding: 24px 5%;
         }
-        header h1 { margin: 0 0 8px; }
-        header p { margin: 0; color: #c8d8ed; }
+
+        header h1 {
+            margin: 0 0 8px;
+        }
+
+        header p {
+            margin: 0;
+            color: #c8d8ed;
+        }
+
         main {
             max-width: 1150px;
             margin: 28px auto;
             padding: 0 20px;
         }
+
         .grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            grid-template-columns:
+                repeat(auto-fit, minmax(260px, 1fr));
             gap: 18px;
         }
+
         .panel {
             background: white;
             padding: 22px;
@@ -37,7 +57,12 @@
             margin-bottom: 18px;
             box-shadow: 0 2px 8px #17203312;
         }
-        h2 { font-size: 18px; margin-top: 0; }
+
+        h2 {
+            font-size: 18px;
+            margin-top: 0;
+        }
+
         input {
             display: block;
             width: 100%;
@@ -46,6 +71,7 @@
             border: 1px solid #ccd5e0;
             border-radius: 6px;
         }
+
         button {
             padding: 10px 15px;
             background: #1761b1;
@@ -55,12 +81,54 @@
             cursor: pointer;
             margin: 4px 3px 4px 0;
         }
-        button:hover { background: #104982; }
-        .status { font-weight: bold; }
+
+        button:hover {
+            background: #104982;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .secondary {
+            background: #64748b;
+        }
+
+        .danger {
+            background: #b42318;
+        }
+
+        .status {
+            font-weight: bold;
+        }
+
         .asset {
             border-top: 1px solid #e1e6ed;
             padding: 14px 0;
         }
+
+        .account-info {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .muted {
+            color: #64748b;
+            font-size: 14px;
+        }
+
+        .error {
+            color: #b42318;
+        }
+
+        .success {
+            color: #16803c;
+        }
+
         pre {
             background: #101b2b;
             color: #dce8f6;
@@ -69,6 +137,7 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+
         footer {
             text-align: center;
             color: #64748b;
@@ -76,6 +145,7 @@
         }
     </style>
 </head>
+
 <body>
 
 <header>
@@ -84,185 +154,780 @@
 </header>
 
 <main>
-    <section class="panel">
-        <h2>Backend connection</h2>
-        <input id="apiKey" type="password" placeholder="Enter your API key">
-        <button onclick="connectBackend()">Connect to backend</button>
-        <p id="connectionStatus" class="status">Not connected</p>
+
+    <!-- USER AUTHENTICATION -->
+
+    <section class="panel" id="authPanel">
+
+        <h2>Access your account</h2>
+
+        <p class="muted">
+            Register a new account or sign in to assess your
+            infrastructure recovery readiness.
+        </p>
+
+        <div id="loginSection">
+
+            <h3>Login</h3>
+
+            <form id="loginForm">
+
+                <input
+                    id="loginUsername"
+                    type="text"
+                    placeholder="Username"
+                    minlength="3"
+                    maxlength="32"
+                    autocomplete="username"
+                    required
+                >
+
+                <input
+                    id="loginPassword"
+                    type="password"
+                    placeholder="Password"
+                    autocomplete="current-password"
+                    required
+                >
+
+                <button type="submit" id="loginButton">
+                    Login
+                </button>
+
+            </form>
+
+        </div>
+
+        <hr>
+
+        <div id="registerSection">
+
+            <h3>Create an account</h3>
+
+            <form id="registerForm">
+
+                <input
+                    id="registerUsername"
+                    type="text"
+                    placeholder="Choose a username"
+                    minlength="3"
+                    maxlength="32"
+                    autocomplete="username"
+                    required
+                >
+
+                <input
+                    id="registerPassword"
+                    type="password"
+                    placeholder="Create a password (minimum 12 characters)"
+                    minlength="12"
+                    maxlength="128"
+                    autocomplete="new-password"
+                    required
+                >
+
+                <button type="submit" id="registerButton">
+                    Create account
+                </button>
+
+            </form>
+
+        </div>
+
+        <p id="authStatus" class="status" aria-live="polite">
+            Not signed in.
+        </p>
+
     </section>
 
-    <div class="grid">
-        <section class="panel">
-            <h2>Infrastructure assets</h2>
-            <h3 id="assetCount">—</h3>
-            <p>Registered assets</p>
+
+    <!-- AUTHENTICATED DASHBOARD -->
+
+    <div id="dashboard" hidden>
+
+        <section class="panel account-info">
+
+            <div>
+                <strong id="welcomeMessage">
+                    Welcome
+                </strong>
+
+                <p class="muted">
+                    Authenticated account
+                </p>
+            </div>
+
+            <button
+                class="danger"
+                id="logoutButton"
+                type="button"
+            >
+                Logout
+            </button>
+
         </section>
+
+
+        <div class="grid">
+
+            <section class="panel">
+                <h2>Infrastructure assets</h2>
+                <h3 id="assetCount">0</h3>
+                <p>Registered assets</p>
+            </section>
+
+            <section class="panel">
+                <h2>Recovery verification</h2>
+                <p>
+                    Collect evidence and assess recovery readiness
+                    for registered infrastructure assets.
+                </p>
+            </section>
+<section class="panel">
+    <h2>Prototype limitation</h2>
+    <p>
+        <strong>Simulation mode:</strong>
+        Evidence is generated from simulated test data.
+        This prototype does not connect to or inspect live
+        Windows Server infrastructure. Recovery assessments
+        are indicative and must not be treated as proof of
+        successful disaster recovery.
+    </p>
+</section>
+
+        </div>
+
+
         <section class="panel">
-            <h2>Recovery verification</h2>
-            <p>Collect evidence and assess recovery readiness for registered assets.</p>
+
+            <h2>Register infrastructure asset</h2>
+
+            <form id="assetForm">
+
+                <input
+                    id="assetName"
+                    placeholder="Asset name"
+                    required
+                >
+
+                <input
+                    id="assetType"
+                    placeholder="Asset type (e.g. Windows Server)"
+                    required
+                >
+
+                <input
+                    id="hostname"
+                    placeholder="Hostname"
+                >
+
+                <input
+                    id="operatingSystem"
+                    placeholder="Operating system"
+                >
+
+                <button type="submit">
+                    Register asset
+                </button>
+
+            </form>
+
         </section>
+
+
+        <section class="panel">
+
+            <h2>Registered assets</h2>
+
+            <button
+                type="button"
+                class="secondary"
+                id="refreshAssetsButton"
+            >
+                Refresh assets
+            </button>
+
+            <div id="assetList">
+                No assets loaded.
+            </div>
+
+        </section>
+
+
+        <section class="panel">
+
+            <h2>Evidence and recovery assessment results</h2>
+
+            <pre id="results">Your results will appear here.</pre>
+
+        </section>
+
     </div>
 
-    <section class="panel">
-        <h2>Register infrastructure asset</h2>
-        <input id="assetName" placeholder="Asset name">
-        <input id="assetType" placeholder="Asset type (e.g. Windows Server)">
-        <input id="hostname" placeholder="Hostname">
-        <input id="operatingSystem" placeholder="Operating system">
-        <button onclick="registerAsset()">Register asset</button>
-    </section>
-
-    <section class="panel">
-        <h2>Registered assets</h2>
-        <button onclick="loadAssets()">Refresh assets</button>
-        <div id="assetList">Connect to the backend to load assets.</div>
-    </section>
-
-    <section class="panel">
-        <h2>Evidence and recovery assessment results</h2>
-        <pre id="results">Your results will appear here.</pre>
-    </section>
 </main>
 
+
 <footer>
-    ContinuityProof AI — Local prototype
+    ContinuityProof AI - Local prototype
 </footer>
 
+
 <script>
-    let apiKey = "";
+
+    // SESSION MANAGEMENT
+
+    let accessToken = "";
+    let currentUsername = "";
+
+    const authPanel = document.getElementById("authPanel");
+    const dashboard = document.getElementById("dashboard");
+    const authStatus = document.getElementById("authStatus");
+
+
+    function setStatus(message, type = "") {
+
+        authStatus.textContent = message;
+
+        authStatus.className = "status " + type;
+    }
+
+
+    function showDashboard(username) {
+
+        currentUsername = username;
+
+        authPanel.hidden = true;
+        dashboard.hidden = false;
+
+        document.getElementById("welcomeMessage").textContent =
+            "Welcome, " + username;
+
+    }
+
+
+    function showLogin() {
+
+        accessToken = "";
+        currentUsername = "";
+
+        sessionStorage.removeItem("continuityproof_token");
+        sessionStorage.removeItem("continuityproof_username");
+
+        dashboard.hidden = true;
+        authPanel.hidden = false;
+
+        document.getElementById("assetList").textContent =
+            "Sign in to load your assets.";
+
+        document.getElementById("assetCount").textContent = "0";
+
+    }
+
+
+    // API REQUEST HANDLING
 
     async function apiRequest(url, options = {}) {
+
+        const headers = {
+            ...(options.body
+                ? {"Content-Type": "application/json"}
+                : {}),
+            ...(options.headers || {})
+        };
+
+        if (accessToken) {
+            headers["Authorization"] = "Bearer " + accessToken;
+        }
+
         const response = await fetch(url, {
             ...options,
-            headers: {
-                "Authorization": "Bearer " + apiKey,
-                ...(options.body ? {"Content-Type": "application/json"} : {}),
-                ...(options.headers || {})
-            }
+            headers
         });
 
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-            throw new Error(data.detail || "Request failed");
+
+            if (response.status === 401) {
+
+                showLogin();
+
+                setStatus(
+                    "Your session has expired. Please log in again.",
+                    "error"
+                );
+
+            }
+
+            throw new Error(
+                data.detail || "Request failed"
+            );
         }
 
         return data;
     }
 
-    async function connectBackend() {
-        try {
-            apiKey = document.getElementById("apiKey").value.trim();
 
-            if (!apiKey) {
-                throw new Error("Please enter your API key.");
-            }
+    // LOGIN
 
-            await apiRequest("/health");
+    async function loginUser(username, password) {
 
-            document.getElementById("connectionStatus").textContent =
-                "Connected successfully";
+        const response = await fetch("/auth/login", {
 
-            await loadAssets();
-        } catch (error) {
-            document.getElementById("connectionStatus").textContent =
-                "Connection failed: " + error.message;
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+                username: username,
+                password: password
+            })
+
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            throw new Error(
+                data.detail || "Login failed."
+            );
         }
+
+        if (!data.access_token) {
+            throw new Error(
+                "The server did not return an access token."
+            );
+        }
+
+        accessToken = data.access_token;
+        currentUsername = data.username || username;
+
+        sessionStorage.setItem(
+            "continuityproof_token",
+            accessToken
+        );
+
+        sessionStorage.setItem(
+            "continuityproof_username",
+            currentUsername
+        );
+
+        showDashboard(currentUsername);
+
+        await apiRequest("/health");
+
+        await loadAssets();
+
     }
 
-    async function loadAssets() {
+
+    document.getElementById("loginForm").addEventListener(
+        "submit",
+        async function(event) {
+
+            event.preventDefault();
+
+            const button = document.getElementById("loginButton");
+
+            button.disabled = true;
+
+            setStatus("Signing in...");
+
+            try {
+
+                const username = document
+                    .getElementById("loginUsername")
+                    .value.trim();
+
+                const password = document
+                    .getElementById("loginPassword")
+                    .value;
+
+                await loginUser(username, password);
+
+                setStatus(
+                    "Login successful.",
+                    "success"
+                );
+
+                document.getElementById("loginForm").reset();
+
+            } catch (error) {
+
+                setStatus(error.message, "error");
+
+            } finally {
+
+                button.disabled = false;
+
+            }
+
+        }
+    );
+
+
+    // ACCOUNT REGISTRATION
+
+    document.getElementById("registerForm").addEventListener(
+        "submit",
+        async function(event) {
+
+            event.preventDefault();
+
+            const button = document.getElementById("registerButton");
+
+            button.disabled = true;
+
+            setStatus("Creating your account...");
+
+            try {
+
+                const username = document
+                    .getElementById("registerUsername")
+                    .value.trim();
+
+                const password = document
+                    .getElementById("registerPassword")
+                    .value;
+
+                const response = await fetch("/auth/register", {
+
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify({
+                        username: username,
+                        password: password
+                    })
+
+                });
+
+                const data = await response.json().catch(() => ({}));
+
+                if (!response.ok) {
+                    throw new Error(
+                        data.detail || "Account registration failed."
+                    );
+                }
+
+                setStatus(
+                    "Account created. Signing you in...",
+                    "success"
+                );
+
+                await loginUser(username, password);
+
+                document.getElementById("registerForm").reset();
+
+                setStatus(
+                    "Account created and login successful.",
+                    "success"
+                );
+
+            } catch (error) {
+
+                setStatus(error.message, "error");
+
+            } finally {
+
+                button.disabled = false;
+
+            }
+
+        }
+    );
+
+// LOGOUT
+
+document.getElementById("logoutButton").addEventListener(
+    "click",
+    async function() {
+
+        const button = document.getElementById("logoutButton");
+
+        button.disabled = true;
+
         try {
+
+            if (accessToken) {
+                await apiRequest("/auth/logout", {
+                    method: "POST"
+                });
+            }
+
+            showLogin();
+
+            setStatus(
+                "You have been securely logged out.",
+                "success"
+            );
+
+        } catch (error) {
+
+            setStatus(
+                "Logout could not be confirmed: " + error.message,
+                "error"
+            );
+
+        } finally {
+
+            button.disabled = false;
+
+        }
+
+    }
+);
+
+    // LOAD USER ASSETS
+
+    async function loadAssets() {
+
+        try {
+
             const assets = await apiRequest("/assets");
 
             document.getElementById("assetCount").textContent =
                 assets.length;
 
             const container = document.getElementById("assetList");
+
             container.replaceChildren();
 
             if (assets.length === 0) {
-                container.textContent = "No assets registered yet.";
+
+                container.textContent =
+                    "No assets registered yet.";
+
                 return;
             }
 
             assets.forEach(asset => {
+
                 const item = document.createElement("div");
+
                 item.className = "asset";
 
                 const heading = document.createElement("strong");
+
                 heading.textContent = asset.asset_name;
 
                 const details = document.createElement("p");
+
                 details.textContent =
                     asset.asset_type + " | " +
                     (asset.hostname || "No hostname");
 
                 const collectButton = document.createElement("button");
+
                 collectButton.textContent = "Collect evidence";
-                collectButton.onclick = () => collectEvidence(asset.id);
+
+                collectButton.onclick = () =>
+                    collectEvidence(asset.id);
 
                 const assessButton = document.createElement("button");
+
                 assessButton.textContent = "Assess recovery";
-                assessButton.onclick = () => assessRecovery(asset.id);
 
-                item.append(heading, details, collectButton, assessButton);
+                assessButton.onclick = () =>
+                    assessRecovery(asset.id);
+
+                item.append(
+                    heading,
+                    details,
+                    collectButton,
+                    assessButton
+                );
+
                 container.appendChild(item);
-            });
-        } catch (error) {
-            document.getElementById("assetList").textContent = error.message;
-        }
-    }
 
-    async function registerAsset() {
-        try {
-            const asset = {
-                asset_name: document.getElementById("assetName").value.trim(),
-                asset_type: document.getElementById("assetType").value.trim(),
-                hostname: document.getElementById("hostname").value.trim(),
-                operating_system:
-                    document.getElementById("operatingSystem").value.trim(),
-                environment: "testing"
-            };
-
-            const result = await apiRequest("/assets", {
-                method: "POST",
-                body: JSON.stringify(asset)
             });
 
-            showResults(result);
-            await loadAssets();
         } catch (error) {
-            alert("Registration failed: " + error.message);
+
+            document.getElementById("assetList").textContent =
+                error.message;
+
         }
+
     }
+
+
+    // REGISTER ASSET
+
+    document.getElementById("assetForm").addEventListener(
+        "submit",
+        async function(event) {
+
+            event.preventDefault();
+
+            try {
+
+                const asset = {
+
+                    asset_name: document
+                        .getElementById("assetName")
+                        .value.trim(),
+
+                    asset_type: document
+                        .getElementById("assetType")
+                        .value.trim(),
+
+                    hostname: document
+                        .getElementById("hostname")
+                        .value.trim(),
+
+                    operating_system: document
+                        .getElementById("operatingSystem")
+                        .value.trim(),
+
+                    environment: "testing"
+
+                };
+
+                const result = await apiRequest("/assets", {
+
+                    method: "POST",
+
+                    body: JSON.stringify(asset)
+
+                });
+
+                showResults(result);
+
+                document.getElementById("assetForm").reset();
+
+                await loadAssets();
+
+            } catch (error) {
+
+                alert(
+                    "Asset registration failed: " + error.message
+                );
+
+            }
+
+        }
+    );
+
+
+    // COLLECT EVIDENCE
 
     async function collectEvidence(id) {
+
         try {
+
             const result = await apiRequest(
                 `/assets/${id}/evidence/collect`,
-                { method: "POST" }
+                {
+                    method: "POST"
+                }
             );
+
             showResults(result);
+
         } catch (error) {
-            alert("Evidence collection failed: " + error.message);
+
+            alert(
+                "Evidence collection failed: " + error.message
+            );
+
         }
+
     }
 
+
+    // RECOVERY ASSESSMENT
+
     async function assessRecovery(id) {
+
         try {
+
             const result = await apiRequest(
                 `/assets/${id}/recovery-assessment`
             );
+
             showResults(result);
+
         } catch (error) {
-            alert("Assessment failed: " + error.message);
+
+            alert(
+                "Recovery assessment failed: " + error.message
+            );
+
         }
+
     }
 
+
+    // DISPLAY RESULTS
+
     function showResults(data) {
+
         document.getElementById("results").textContent =
             JSON.stringify(data, null, 2);
+
     }
+
+
+    // REFRESH ASSETS
+
+    document.getElementById("refreshAssetsButton").addEventListener(
+        "click",
+        loadAssets
+    );
+
+
+    // RESTORE SESSION AFTER PAGE REFRESH
+
+    async function restoreSession() {
+
+        const savedToken = sessionStorage.getItem(
+            "continuityproof_token"
+        );
+
+        const savedUsername = sessionStorage.getItem(
+            "continuityproof_username"
+        );
+
+        if (!savedToken) {
+            return;
+        }
+
+        accessToken = savedToken;
+
+        try {
+
+            await apiRequest("/assets");
+
+            showDashboard(savedUsername || "User");
+
+            await loadAssets();
+
+        } catch (error) {
+
+            if (accessToken) {
+
+                showLogin();
+
+                setStatus(
+                    "Please log in again. " + error.message,
+                    "error"
+                );
+
+            }
+
+        }
+
+    }
+
+
+    restoreSession();
+
 </script>
 
 </body>

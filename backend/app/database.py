@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 DATABASE_PATH = Path(__file__).resolve().parent / "continuityproof.db"
 
@@ -47,6 +48,12 @@ def initialize_database(database_path=None, admin_token=None):
             connection.execute("""
                 ALTER TABLE users
                 ADD COLUMN password_hash TEXT
+            """)
+
+        if "token_expires_at" not in user_columns:
+            connection.execute("""
+                ALTER TABLE users
+                ADD COLUMN token_expires_at TEXT
             """)
 
         # Create assets table
@@ -103,26 +110,35 @@ def initialize_database(database_path=None, admin_token=None):
             ON assets(owner_id)
         """)
 
-        # Create or update the admin user
+        # Create or update the admin user with token expiry
         if admin_token:
             token_hash = hashlib.sha256(
                 admin_token.encode("utf-8")
             ).hexdigest()
 
+            token_expires_at = (
+                datetime.now(timezone.utc) + timedelta(hours=12)
+            ).isoformat()
+
             connection.execute("""
-                INSERT INTO users (username, role, token_hash)
-                VALUES ('admin', 'admin', ?)
+                INSERT INTO users (
+                    username,
+                    role,
+                    token_hash,
+                    token_expires_at
+                )
+                VALUES ('admin', 'admin', ?, ?)
                 ON CONFLICT(username) DO UPDATE SET
                     token_hash = excluded.token_hash,
+                    token_expires_at = excluded.token_expires_at,
                     role = 'admin',
                     is_active = 1
-            """, (token_hash,))
+            """, (token_hash, token_expires_at))
 
             admin = connection.execute(
                 "SELECT id FROM users WHERE username = 'admin'"
             ).fetchone()
 
-            # Assign unowned assets to the admin
             connection.execute("""
                 UPDATE assets
                 SET owner_id = ?

@@ -1,4 +1,5 @@
-
+import hashlib
+from backend.app import main
 import pytest
 from fastapi.testclient import TestClient
 
@@ -199,3 +200,57 @@ def test_normalize_environment_to_lowercase(client):
 
     assert response.status_code == 201
     assert response.json()["environment"] == "production"
+
+def test_user_cannot_access_another_users_asset(client):
+    connection = main.get_connection()
+
+    other_user_token_hash = hashlib.sha256(
+        b"other-user-token"
+    ).hexdigest()
+
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO users (username, role, token_hash)
+            VALUES (?, ?, ?)
+            """,
+            (
+                "other-test-user",
+                "user",
+                other_user_token_hash
+            )
+        )
+
+        other_user_id = cursor.lastrowid
+
+        cursor = connection.execute(
+            """
+            INSERT INTO assets (
+                asset_name,
+                asset_type,
+                hostname,
+                operating_system,
+                environment,
+                owner_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "Private User Server",
+                "Windows Server",
+                "PRIVATE-SRV01",
+                "Windows Server 2022",
+                "development",
+                other_user_id
+            )
+        )
+
+        asset_id = cursor.lastrowid
+        connection.commit()
+
+    finally:
+        connection.close()
+
+    response = client.get(f"/assets/{asset_id}")
+
+    assert response.status_code == 404

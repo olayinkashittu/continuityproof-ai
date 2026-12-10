@@ -1,9 +1,12 @@
 
 import os
 import secrets
-import json 
+import json
 import hashlib
+import sqlite3
 
+from datetime import datetime, timedelta, timezone
+from backend.app.authentication import hash_password, verify_password
 from backend.app.collectors.windows_server import collect_windows_server_evidence
 from backend.app.database import save_evidence
 from backend.app.recovery.verification import assess_recovery_readiness
@@ -35,27 +38,10 @@ security = HTTPBearer(auto_error=False)
 def verify_api_key(
     credentials: HTTPAuthorizationCredentials | None = Depends(security)
 ):
-    expected_api_key = os.getenv("CONTINUITYPROOF_API_KEY")
-
-    if not expected_api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="Authentication is not configured."
-        )
-
     if credentials is None:
         raise HTTPException(
             status_code=401,
             detail="Authentication required."
-        )
-
-    if not secrets.compare_digest(
-        credentials.credentials,
-        expected_api_key
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication credentials."
         )
 
     token_hash = hashlib.sha256(
@@ -67,7 +53,8 @@ def verify_api_key(
     try:
         user = connection.execute(
             """
-            SELECT id FROM users
+            SELECT id, token_expires_at
+            FROM users
             WHERE token_hash = ?
             AND is_active = 1
             """,
@@ -77,8 +64,19 @@ def verify_api_key(
         if user is None:
             raise HTTPException(
                 status_code=401,
-                detail="Authenticated user not found or inactive."
+                detail="Invalid authentication credentials."
             )
+
+        expires_at = user["token_expires_at"]
+
+        if expires_at:
+            expiry = datetime.fromisoformat(expires_at)
+
+            if expiry <= datetime.now(timezone.utc):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Authentication token has expired."
+                )
 
         return user["id"]
 
@@ -89,6 +87,176 @@ initialize_database(
     admin_token=os.getenv("CONTINUITYPROOF_API_KEY")
 )
 
+class UserRegister(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=32,
+        pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    password: str = Field(
+        min_length=12,
+        max_length=128
+    )
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value):
+        value = value.strip().lower()
+
+        if len(value) < 3 or len(value) > 32:
+            raise ValueError("Username must be 3–32 characters.")
+
+        return value
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+@app.post("/auth/login")
+def login_user(user: UserLogin):
+    connection = get_connection()
+
+    try:
+        username = user.username.strip().lower()
+
+        account = connection.execute(
+            """
+            SELECT id, username, role, password_hash
+            FROM users
+            WHERE username = ?
+            AND is_active = 1
+            """,
+            (username,)
+        ).fetchone()
+
+        if (
+            account is None
+            or not account["password_hash"]
+            or not verify_password(
+                user.password,
+                account["password_hash"]
+            )
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid username or password."
+            )
+
+        access_token = secrets.token_urlsafe(32)
+
+        token_hash = hashlib.sha256(
+            access_token.encode("utf-8")
+        ).hexdigest()
+
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(hours=12)
+        ).isoformat()
+
+        connection.execute(
+            """
+            UPDATE users
+            SET token_hash = ?,
+                token_expires_at = ?
+            WHERE id = ?
+            """,
+            (token_hash, expires_at, account["id"])
+        )
+
+        connection.commit()
+
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "expires_at": expires_at,
+            "user_id": account["id"],
+            "username": account["username"],
+            "role": account["role"]
+        }
+
+    finally:
+        connection.close()
+
+@app.post("/auth/logout")
+def logout_user(
+    user_id: int = Depends(verify_api_key)
+):
+    connection = get_connection()
+
+    try:
+        connection.execute(
+            """
+            UPDATE users
+            SET token_hash = ?,
+                token_expires_at = ?
+            WHERE id = ?
+            """,
+            (
+                hashlib.sha256(
+                    secrets.token_bytes(32)
+                ).hexdigest(),
+                datetime.now(timezone.utc).isoformat(),
+                user_id
+            )
+        )
+
+        connection.commit()
+
+        return {
+            "message": "Logged out successfully."
+        }
+
+    finally:
+        connection.close()
+
+@app.post("/auth/register", status_code=201)
+def register_user(user: UserRegister):
+    connection = get_connection()
+
+    try:
+        password_hash = hash_password(user.password)
+
+        # Retain a unique random value for the legacy token_hash field.
+        random_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(
+            random_token.encode("utf-8")
+        ).hexdigest()
+
+        cursor = connection.execute(
+            """
+            INSERT INTO users (
+                username,
+                role,
+                token_hash,
+                password_hash
+            )
+            VALUES (?, 'user', ?, ?)
+            """,
+            (
+                user.username,
+                token_hash,
+                password_hash
+            )
+        )
+
+        connection.commit()
+
+        return {
+            "message": "Account created successfully.",
+            "user_id": cursor.lastrowid,
+            "username": user.username,
+            "role": "user"
+        }
+
+    except sqlite3.IntegrityError:
+        connection.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="Username is already registered."
+        )
+
+    finally:
+        connection.close()
 
 class AssetCreate(BaseModel):
     asset_name: str = Field(min_length=1, max_length=100)
@@ -139,12 +307,13 @@ def register_asset(
     try:
         if asset.hostname and asset.hostname.strip():
             existing_asset = connection.execute(
-                """
-                SELECT id FROM assets
-                WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
-                """,
-                (asset.hostname,)
-            ).fetchone()
+    """
+    SELECT id FROM assets
+    WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
+    AND owner_id = ?
+    """,
+    (asset.hostname, user_id)
+).fetchone()
 
             if existing_asset:
                 raise HTTPException(
@@ -238,13 +407,14 @@ def update_asset(
 
         if asset.hostname and asset.hostname.strip():
             duplicate = connection.execute(
-                """
-                SELECT id FROM assets
-                WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
-                AND id != ?
-                """,
-                (asset.hostname, asset_id)
-            ).fetchone()
+    """
+    SELECT id FROM assets
+    WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
+    AND id != ?
+    AND owner_id = ?
+    """,
+    (asset.hostname, asset_id, user_id)
+).fetchone()
 
             if duplicate:
                 raise HTTPException(
