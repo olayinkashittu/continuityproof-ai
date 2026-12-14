@@ -39,6 +39,36 @@ def test_expired_token_is_rejected(client):
 
     assert response.status_code == 401
 
+
+def test_token_without_expiry_is_rejected(client):
+    token = create_user_and_login(client, "missingexpiry")
+
+    connection = main.get_connection()
+
+    try:
+        connection.execute(
+            """
+            UPDATE users
+            SET token_expires_at = NULL
+            WHERE username = ?
+            """,
+            ("missingexpiry",)
+        )
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+    response = client.get(
+        "/assets",
+        headers={
+            "Authorization": f"Bearer {token}"
+        }
+    )
+
+    assert response.status_code == 401
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     test_database = tmp_path / "test_auth.db"

@@ -69,19 +69,35 @@ def verify_api_key(
 
         expires_at = user["token_expires_at"]
 
-        if expires_at:
+        if not expires_at:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication token has no expiry."
+            )
+
+        try:
             expiry = datetime.fromisoformat(expires_at)
 
-            if expiry <= datetime.now(timezone.utc):
-                raise HTTPException(
-                    status_code=401,
-                    detail="Authentication token has expired."
-                )
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication token expiry is invalid."
+            )
+
+        if expiry <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication token has expired."
+            )
 
         return user["id"]
 
     finally:
         connection.close()
+
 
 initialize_database(
     admin_token=os.getenv("CONTINUITYPROOF_API_KEY")
@@ -104,7 +120,7 @@ class UserRegister(BaseModel):
         value = value.strip().lower()
 
         if len(value) < 3 or len(value) > 32:
-            raise ValueError("Username must be 3–32 characters.")
+            raise ValueError("Username must be 3â€“32 characters.")
 
         return value
 
