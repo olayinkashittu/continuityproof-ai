@@ -226,3 +226,76 @@ def test_different_users_can_register_same_hostname(client):
     )
 
     assert asset_two.status_code == 201
+
+def test_user_cannot_collect_evidence_for_another_users_asset(client):
+    token_one = create_user_and_login(client, "evidenceowner")
+    token_two = create_user_and_login(client, "evidencevisitor")
+
+    headers_one = {
+        "Authorization": f"Bearer {token_one}"
+    }
+
+    headers_two = {
+        "Authorization": f"Bearer {token_two}"
+    }
+
+    asset = client.post(
+        "/assets",
+        headers=headers_one,
+        json={
+            "asset_name": "Private Evidence Server",
+            "asset_type": "Windows Server",
+            "hostname": "PRIVATE-EVIDENCE01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+
+    asset_id = asset.json()["id"]
+
+    response = client.post(
+        f"/assets/{asset_id}/evidence/collect",
+        headers=headers_two
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Asset not found."
+
+
+def test_user_cannot_access_another_users_recovery_assessment(client):
+    token_one = create_user_and_login(client, "recoveryowner")
+    token_two = create_user_and_login(client, "recoveryvisitor")
+
+    headers_one = {
+        "Authorization": f"Bearer {token_one}"
+    }
+
+    headers_two = {
+        "Authorization": f"Bearer {token_two}"
+    }
+
+    asset = client.post(
+        "/assets",
+        headers=headers_one,
+        json={
+            "asset_name": "Private Recovery Server",
+            "asset_type": "Windows Server",
+            "hostname": "PRIVATE-RECOVERY01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+
+    asset_id = asset.json()["id"]
+
+    response = client.get(
+        f"/assets/{asset_id}/recovery-assessment",
+        headers=headers_two
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Asset not found."
