@@ -1,4 +1,4 @@
-
+﻿
 import pytest
 from fastapi.testclient import TestClient
 from datetime import datetime, timedelta, timezone
@@ -162,7 +162,6 @@ def test_registered_user_can_access_own_assets(client):
 
     assert response.status_code == 201
 
-
 def test_two_users_cannot_access_each_others_assets(client):
     token_one = create_user_and_login(client, "userone")
     token_two = create_user_and_login(client, "usertwo")
@@ -216,6 +215,124 @@ def test_two_users_cannot_access_each_others_assets(client):
         for item in other_assets.json()
     )
 
+
+def test_users_in_same_organisation_can_access_shared_assets(client):
+    token_one = create_user_and_login(client, "orguserone")
+    token_two = create_user_and_login(client, "orgusertwo")
+
+    headers_one = {
+        "Authorization": f"Bearer {token_one}"
+    }
+
+    headers_two = {
+        "Authorization": f"Bearer {token_two}"
+    }
+
+    connection = main.get_connection()
+
+    try:
+        user_one = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("orguserone",)
+        ).fetchone()
+
+        user_two = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("orgusertwo",)
+        ).fetchone()
+
+        organisation = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            """,
+            (user_one["id"],)
+        ).fetchone()
+
+        connection.execute(
+            """
+            UPDATE organisation_memberships
+            SET organisation_id = ?
+            WHERE user_id = ?
+            """,
+            (organisation["organisation_id"], user_two["id"])
+        )
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+    asset = client.post(
+        "/assets",
+        headers=headers_one,
+        json={
+            "asset_name": "Shared Organisation Server",
+            "asset_type": "Windows Server",
+            "hostname": "SHARED-ORG-SRV01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+
+    asset_id = asset.json()["id"]
+
+    shared_asset = client.get(
+        f"/assets/{asset_id}",
+        headers=headers_two
+    )
+
+    assert shared_asset.status_code == 200
+    assert shared_asset.json()["id"] == asset_id
+
+    organisation_assets = client.get(
+        "/assets",
+        headers=headers_two
+    )
+
+    assert organisation_assets.status_code == 200
+    assert any(
+        item["id"] == asset_id
+        for item in organisation_assets.json()
+    )
+
+def test_suspended_organisation_member_cannot_access_assets(client):
+    token = create_user_and_login(client, "suspendedorguser")
+
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+
+    connection = main.get_connection()
+
+    try:
+        user = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("suspendedorguser",)
+        ).fetchone()
+
+        connection.execute(
+            """
+            UPDATE organisation_memberships
+            SET status = 'suspended'
+            WHERE user_id = ?
+            """,
+            (user["id"],)
+        )
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+    response = client.get(
+        "/assets",
+        headers=headers
+    )
 
 def test_different_users_can_register_same_hostname(client):
     token_one = create_user_and_login(client, "userone")
@@ -329,3 +446,95 @@ def test_user_cannot_access_another_users_recovery_assessment(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Asset not found."
+
+
+def test_user_cannot_update_another_users_asset(client):
+    owner_token = create_user_and_login(client, "updateowner")
+    visitor_token = create_user_and_login(client, "updatevisitor")
+
+    owner_headers = {
+        "Authorization": f"Bearer {owner_token}"
+    }
+
+    visitor_headers = {
+        "Authorization": f"Bearer {visitor_token}"
+    }
+
+    asset = client.post(
+        "/assets",
+        headers=owner_headers,
+        json={
+            "asset_name": "Protected Server",
+            "asset_type": "Windows Server",
+            "hostname": "PROTECTED-SRV01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+    asset_id = asset.json()["id"]
+
+    response = client.put(
+        f"/assets/{asset_id}",
+        headers=visitor_headers,
+        json={
+            "asset_name": "Modified Server",
+            "asset_type": "Windows Server",
+            "hostname": "PROTECTED-SRV01",
+            "operating_system": "Windows Server 2022",
+            "environment": "production"
+        }
+    )
+
+    assert response.status_code == 404
+
+    owner_check = client.get(
+        f"/assets/{asset_id}",
+        headers=owner_headers
+    )
+
+    assert owner_check.status_code == 200
+    assert owner_check.json()["asset_name"] == "Protected Server"
+
+
+def test_user_cannot_delete_another_users_asset(client):
+    owner_token = create_user_and_login(client, "deleteowner")
+    visitor_token = create_user_and_login(client, "deletevisitor")
+
+    owner_headers = {
+        "Authorization": f"Bearer {owner_token}"
+    }
+
+    visitor_headers = {
+        "Authorization": f"Bearer {visitor_token}"
+    }
+
+    asset = client.post(
+        "/assets",
+        headers=owner_headers,
+        json={
+            "asset_name": "Protected Delete Server",
+            "asset_type": "Windows Server",
+            "hostname": "PROTECTED-DELETE01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+    asset_id = asset.json()["id"]
+
+    response = client.delete(
+        f"/assets/{asset_id}",
+        headers=visitor_headers
+    )
+
+    assert response.status_code == 404
+
+    owner_check = client.get(
+        f"/assets/{asset_id}",
+        headers=owner_headers
+    )
+
+    assert owner_check.status_code == 200

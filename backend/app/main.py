@@ -1,4 +1,4 @@
-
+﻿
 import os
 import secrets
 import json
@@ -254,11 +254,43 @@ def register_user(user: UserRegister):
             )
         )
 
+        new_user_id = cursor.lastrowid
+
+        organisation_cursor = connection.execute(
+            """
+            INSERT INTO organisations (
+                name,
+                created_by
+            )
+            VALUES (?, ?)
+            """,
+            (
+                f"{user.username} Organisation",
+                new_user_id
+            )
+        )
+
+        organisation_id = organisation_cursor.lastrowid
+
+        connection.execute(
+            """
+            INSERT INTO organisation_memberships (
+                organisation_id,
+                user_id,
+                role,
+                status
+            )
+            VALUES (?, ?, 'org_admin', 'active')
+            """,
+            (organisation_id, new_user_id)
+        )
+
         connection.commit()
 
         return {
             "message": "Account created successfully.",
-            "user_id": cursor.lastrowid,
+            "user_id": new_user_id,
+            "organisation_id": organisation_id,
             "username": user.username,
             "role": "user"
         }
@@ -318,18 +350,38 @@ def register_asset(
     asset: AssetCreate,
     user_id: int = Depends(verify_api_key)
 ):
+
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
         if asset.hostname and asset.hostname.strip():
             existing_asset = connection.execute(
-    """
-    SELECT id FROM assets
-    WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
-    AND owner_id = ?
-    """,
-    (asset.hostname, user_id)
-).fetchone()
+                """
+                SELECT id FROM assets
+                WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
+                AND organisation_id = ?
+                """,
+                (asset.hostname, organisation_id)
+            ).fetchone()
 
             if existing_asset:
                 raise HTTPException(
@@ -345,9 +397,10 @@ def register_asset(
                 hostname,
                 operating_system,
                 environment,
-                owner_id
+                owner_id,
+                organisation_id
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 asset.asset_name,
@@ -355,7 +408,8 @@ def register_asset(
                 asset.hostname,
                 asset.operating_system,
                 asset.environment,
-                user_id
+                user_id,
+                organisation_id
             )
         )
 
@@ -379,12 +433,32 @@ def get_asset(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         asset = connection.execute(
             """
             SELECT * FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         ).fetchone()
 
         if asset is None:
@@ -407,12 +481,32 @@ def update_asset(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         existing_asset = connection.execute(
             """
             SELECT * FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         ).fetchone()
 
         if existing_asset is None:
@@ -423,14 +517,14 @@ def update_asset(
 
         if asset.hostname and asset.hostname.strip():
             duplicate = connection.execute(
-    """
-    SELECT id FROM assets
-    WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
-    AND id != ?
-    AND owner_id = ?
-    """,
-    (asset.hostname, asset_id, user_id)
-).fetchone()
+                """
+                SELECT id FROM assets
+                WHERE LOWER(TRIM(hostname)) = LOWER(TRIM(?))
+                AND id != ?
+                AND organisation_id = ?
+                """,
+                (asset.hostname, asset_id, organisation_id)
+            ).fetchone()
 
             if duplicate:
                 raise HTTPException(
@@ -446,7 +540,7 @@ def update_asset(
                 hostname = ?,
                 operating_system = ?,
                 environment = ?
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
             (
                 asset.asset_name,
@@ -455,15 +549,15 @@ def update_asset(
                 asset.operating_system,
                 asset.environment,
                 asset_id,
-                user_id
+                organisation_id
             )
         )
 
         connection.commit()
 
         updated_asset = connection.execute(
-            "SELECT * FROM assets WHERE id = ? AND owner_id = ?",
-            (asset_id, user_id)
+            "SELECT * FROM assets WHERE id = ? AND organisation_id = ?",
+            (asset_id, organisation_id)
         ).fetchone()
 
         return dict(updated_asset)
@@ -478,13 +572,33 @@ def list_assets(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         assets = connection.execute(
             """
             SELECT * FROM assets
-            WHERE owner_id = ?
+            WHERE organisation_id = ?
             ORDER BY id
             """,
-            (user_id,)
+            (organisation_id,)
         ).fetchall()
 
         return [dict(asset) for asset in assets]
@@ -500,12 +614,32 @@ def delete_asset(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         existing_asset = connection.execute(
             """
             SELECT id FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         ).fetchone()
 
         if existing_asset is None:
@@ -517,9 +651,9 @@ def delete_asset(
         connection.execute(
             """
             DELETE FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         )
 
         connection.commit()
@@ -540,12 +674,32 @@ def collect_asset_evidence(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         asset = connection.execute(
             """
             SELECT * FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         ).fetchone()
 
         if asset is None:
@@ -581,7 +735,6 @@ def collect_asset_evidence(
 
     return saved
 
-
 @app.get("/assets/{asset_id}/recovery-assessment")
 def get_asset_recovery_assessment(
     asset_id: int,
@@ -590,12 +743,32 @@ def get_asset_recovery_assessment(
     connection = get_connection()
 
     try:
+        membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="No active organisation membership."
+            )
+
+        organisation_id = membership["organisation_id"]
+
         asset_row = connection.execute(
             """
             SELECT * FROM assets
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND organisation_id = ?
             """,
-            (asset_id, user_id)
+            (asset_id, organisation_id)
         ).fetchone()
 
         if asset_row is None:

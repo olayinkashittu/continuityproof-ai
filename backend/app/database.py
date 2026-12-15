@@ -1,4 +1,4 @@
-
+﻿
 import hashlib
 import json
 import sqlite3
@@ -99,6 +99,91 @@ def initialize_database(database_path=None, admin_token=None):
                 ADD COLUMN owner_id INTEGER REFERENCES users(id)
             """)
 
+        # Create organisations table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS organisations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_by INTEGER REFERENCES users(id),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # Create organisation memberships table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS organisation_memberships (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                organisation_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL DEFAULT 'member'
+                    CHECK (role IN ('org_admin', 'member')),
+                status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'suspended')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (organisation_id)
+                    REFERENCES organisations(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id) ON DELETE CASCADE,
+                UNIQUE (organisation_id, user_id)
+            )
+        """)
+
+        # Create organisation invitations table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS organisation_invitations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                organisation_id INTEGER NOT NULL,
+                invited_username TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                role TEXT NOT NULL DEFAULT 'member'
+                    CHECK (role IN ('org_admin', 'member')),
+                expires_at TEXT NOT NULL,
+                created_by INTEGER NOT NULL,
+                accepted_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (organisation_id)
+                    REFERENCES organisations(id) ON DELETE CASCADE,
+                FOREIGN KEY (created_by)
+                    REFERENCES users(id)
+            )
+        """)
+
+        # Add organisation_id to existing assets tables if missing
+        asset_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(assets)"
+            ).fetchall()
+        }
+
+        if "organisation_id" not in asset_columns:
+            connection.execute("""
+                ALTER TABLE assets
+                ADD COLUMN organisation_id INTEGER
+                    REFERENCES organisations(id)
+            """)
+
+        # Create organisation indexes
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_memberships_user
+            ON organisation_memberships(user_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_memberships_organisation
+            ON organisation_memberships(organisation_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_assets_organisation
+            ON assets(organisation_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_invitations_organisation
+            ON organisation_invitations(organisation_id)
+        """)
+
         # Create database indexes
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_evidence_asset_id
@@ -144,6 +229,67 @@ def initialize_database(database_path=None, admin_token=None):
                 SET owner_id = ?
                 WHERE owner_id IS NULL
             """, (admin["id"],))
+
+        # Migrate existing users into separate organisations
+        existing_users = connection.execute("""
+            SELECT id, username, is_active
+            FROM users
+        """).fetchall()
+
+        for existing_user in existing_users:
+            user_id = existing_user["id"]
+
+            membership = connection.execute("""
+                SELECT organisation_id
+                FROM organisation_memberships
+                WHERE user_id = ?
+                ORDER BY id
+                LIMIT 1
+            """, (user_id,)).fetchone()
+
+            if membership is None:
+                cursor = connection.execute("""
+                    INSERT INTO organisations (
+                        name,
+                        created_by
+                    )
+                    VALUES (?, ?)
+                """, (
+                    f"{existing_user['username']} Organisation",
+                    user_id
+                ))
+
+                organisation_id = cursor.lastrowid
+
+                membership_status = (
+                    "active"
+                    if existing_user["is_active"]
+                    else "suspended"
+                )
+
+                connection.execute("""
+                    INSERT INTO organisation_memberships (
+                        organisation_id,
+                        user_id,
+                        role,
+                        status
+                    )
+                    VALUES (?, ?, 'org_admin', ?)
+                """, (
+                    organisation_id,
+                    user_id,
+                    membership_status
+                ))
+            else:
+                organisation_id = membership["organisation_id"]
+
+            # Preserve existing asset ownership during migration
+            connection.execute("""
+                UPDATE assets
+                SET organisation_id = ?
+                WHERE owner_id = ?
+                AND organisation_id IS NULL
+            """, (organisation_id, user_id))
 
         connection.commit()
 
