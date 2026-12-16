@@ -328,10 +328,160 @@ def test_suspended_organisation_member_cannot_access_assets(client):
 
     finally:
         connection.close()
-
     response = client.get(
         "/assets",
         headers=headers
+    )
+
+    assert response.status_code == 403
+
+def test_organisation_member_cannot_update_assets(client):
+    admin_token = create_user_and_login(client, "rbacupdateadmin")
+    member_token = create_user_and_login(client, "rbacupdatemember")
+
+    admin_headers = {
+        "Authorization": f"Bearer {admin_token}"
+    }
+    member_headers = {
+        "Authorization": f"Bearer {member_token}"
+    }
+
+    connection = main.get_connection()
+
+    try:
+        admin = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("rbacupdateadmin",)
+        ).fetchone()
+
+        member = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("rbacupdatemember",)
+        ).fetchone()
+
+        organisation = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ? AND status = 'active'
+            """,
+            (admin["id"],)
+        ).fetchone()
+
+        connection.execute(
+            """
+            UPDATE organisation_memberships
+            SET organisation_id = ?, role = 'member'
+            WHERE user_id = ?
+            """,
+            (organisation["organisation_id"], member["id"])
+        )
+
+        connection.commit()
+    finally:
+        connection.close()
+
+    asset = client.post(
+        "/assets",
+        headers=admin_headers,
+        json={
+            "asset_name": "RBAC Protected Server",
+            "asset_type": "Windows Server",
+            "hostname": "RBAC-UPDATE01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+    asset_id = asset.json()["id"]
+
+    response = client.put(
+        f"/assets/{asset_id}",
+        headers=member_headers,
+        json={
+            "asset_name": "Unauthorised Modification",
+            "asset_type": "Windows Server",
+            "hostname": "RBAC-UPDATE01",
+            "operating_system": "Windows Server 2022",
+            "environment": "production"
+        }
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Only organisation administrators can update assets."
+    )
+
+def test_organisation_member_cannot_delete_assets(client):
+    admin_token = create_user_and_login(client, "rbacdeleteadmin")
+    member_token = create_user_and_login(client, "rbacdeletemember")
+
+    admin_headers = {
+        "Authorization": f"Bearer {admin_token}"
+    }
+    member_headers = {
+        "Authorization": f"Bearer {member_token}"
+    }
+
+    connection = main.get_connection()
+
+    try:
+        admin = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("rbacdeleteadmin",)
+        ).fetchone()
+
+        member = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("rbacdeletemember",)
+        ).fetchone()
+
+        organisation = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ? AND status = 'active'
+            """,
+            (admin["id"],)
+        ).fetchone()
+
+        connection.execute(
+            """
+            UPDATE organisation_memberships
+            SET organisation_id = ?, role = 'member'
+            WHERE user_id = ?
+            """,
+            (organisation["organisation_id"], member["id"])
+        )
+
+        connection.commit()
+    finally:
+        connection.close()
+
+    asset = client.post(
+        "/assets",
+        headers=admin_headers,
+        json={
+            "asset_name": "RBAC Protected Delete Server",
+            "asset_type": "Windows Server",
+            "hostname": "RBAC-DELETE01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert asset.status_code == 201
+    asset_id = asset.json()["id"]
+
+    response = client.delete(
+        f"/assets/{asset_id}",
+        headers=member_headers
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Only organisation administrators can delete assets."
     )
 
 def test_different_users_can_register_same_hostname(client):

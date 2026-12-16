@@ -483,7 +483,7 @@ def update_asset(
     try:
         membership = connection.execute(
             """
-            SELECT organisation_id
+            SELECT organisation_id, role
             FROM organisation_memberships
             WHERE user_id = ?
             AND status = 'active'
@@ -497,6 +497,12 @@ def update_asset(
             raise HTTPException(
                 status_code=403,
                 detail="No active organisation membership."
+            )
+
+        if membership["role"] != "org_admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Only organisation administrators can update assets."
             )
 
         organisation_id = membership["organisation_id"]
@@ -616,7 +622,7 @@ def delete_asset(
     try:
         membership = connection.execute(
             """
-            SELECT organisation_id
+            SELECT organisation_id, role
             FROM organisation_memberships
             WHERE user_id = ?
             AND status = 'active'
@@ -630,6 +636,12 @@ def delete_asset(
             raise HTTPException(
                 status_code=403,
                 detail="No active organisation membership."
+            )
+
+        if membership["role"] != "org_admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Only organisation administrators can delete assets."
             )
 
         organisation_id = membership["organisation_id"]
