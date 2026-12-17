@@ -43,6 +43,73 @@ def _parse_timestamp(value):
     except ValueError:
         return None
 
+def _build_recovery_gap_report(dependency_status):
+    gaps = []
+
+    if dependency_status == "missing_dns_evidence":
+        gaps.append({
+            "category": "dependency",
+            "component": "DNS",
+            "status": "missing_evidence",
+            "severity": "unknown",
+            "explanation": (
+                "Active Directory evidence exists, but DNS evidence "
+                "was not supplied for this assessment."
+            ),
+            "recommended_action": (
+                "Collect authorised DNS service and domain-resolution "
+                "evidence."
+            ),
+        })
+
+    elif dependency_status == "not_assessed":
+        gaps.append({
+            "category": "dependency",
+            "component": "Active Directory and DNS",
+            "status": "not_assessed",
+            "severity": "unknown",
+            "explanation": (
+                "Available evidence was insufficient to assess "
+                "the Active Directory and DNS dependency."
+            ),
+            "recommended_action": (
+                "Collect authorised Active Directory and DNS evidence."
+            ),
+        })
+
+    gaps.append({
+        "category": "backup",
+        "component": "Backup evidence",
+        "status": "not_assessed",
+        "severity": "unknown",
+        "explanation": (
+            "Backup integrity and freshness have not been assessed "
+            "using the evidence supplied."
+        ),
+        "recommended_action": (
+            "Provide authorised backup integrity and freshness evidence."
+        ),
+    })
+
+    gaps.append({
+        "category": "recovery_test",
+        "component": "Recovery rehearsal",
+        "status": "not_verified",
+        "severity": "unknown",
+        "explanation": (
+            "No completed and verified restoration result was supplied."
+        ),
+        "recommended_action": (
+            "Arrange an authorised isolated recovery rehearsal."
+        ),
+    })
+
+    return {
+        "overall_status": "insufficient_evidence",
+        "recovery_verified": False,
+        "gaps": gaps,
+        "approval_required": True,
+    }
 
 def assess_recovery_readiness(
     asset,
@@ -132,7 +199,12 @@ def assess_recovery_readiness(
                 "Collect authorised evidence from the relevant infrastructure systems.",
                 "Obtain documented backup and recovery-test results.",
             ],
+
             "recovery_verified": False,
+            "recovery_gap_report": _build_recovery_gap_report(
+                "not_assessed"
+            ),
+            
             "limitations": [
                 "No infrastructure evidence was available.",
                 "No completed and verified recovery test was supplied.",
@@ -439,6 +511,9 @@ def assess_recovery_readiness(
         "risks": risks,
         "recommendations": recommendations,
         "recovery_verified": False,
+"recovery_gap_report": _build_recovery_gap_report(
+    dependency_status
+),
         "limitations": limitations,
         "disclaimer": (
             "This assessment evaluates available evidence only. "

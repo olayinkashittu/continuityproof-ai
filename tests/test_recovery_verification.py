@@ -167,3 +167,62 @@ def test_multiple_evidence_records_are_analysed(test_asset):
     assert result["evidence_summary"]["records_received"] == 2
     assert len(result["service_health"]) == 2
     assert result["recovery_verified"] is False
+
+def test_empty_evidence_produces_recovery_gap_report(test_asset):
+    result = assess_recovery_readiness(test_asset, [])
+
+    report = result["recovery_gap_report"]
+
+    assert report["overall_status"] == "insufficient_evidence"
+    assert report["recovery_verified"] is False
+    assert report["approval_required"] is True
+    assert isinstance(report["gaps"], list)
+    assert len(report["gaps"]) > 0
+
+
+def test_active_directory_without_dns_reports_dependency_gap(test_asset):
+    evidence = make_evidence({
+        "services": [
+            {"name": "Active Directory", "status": "running"},
+        ],
+    })
+
+    result = assess_recovery_readiness(test_asset, [evidence])
+
+    report = result["recovery_gap_report"]
+
+    assert any(
+        gap["category"] == "dependency"
+        and gap["component"] == "DNS"
+        and gap["status"] == "missing_evidence"
+        for gap in report["gaps"]
+    )
+
+
+def test_backup_and_recovery_test_are_not_claimed_as_verified(
+    test_asset,
+):
+    evidence = make_evidence({
+        "services": [
+            {"name": "Active Directory", "status": "running"},
+            {"name": "DNS", "status": "running"},
+        ],
+    })
+
+    result = assess_recovery_readiness(test_asset, [evidence])
+
+    report = result["recovery_gap_report"]
+
+    assert any(
+        gap["category"] == "backup"
+        and gap["status"] == "not_assessed"
+        for gap in report["gaps"]
+    )
+
+    assert any(
+        gap["category"] == "recovery_test"
+        and gap["status"] == "not_verified"
+        for gap in report["gaps"]
+    )
+
+    assert report["recovery_verified"] is False
