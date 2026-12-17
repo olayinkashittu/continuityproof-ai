@@ -12,7 +12,7 @@ from backend.app.database import save_evidence
 from backend.app.recovery.verification import assess_recovery_readiness
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 
@@ -98,6 +98,45 @@ def verify_api_key(
     finally:
         connection.close()
 
+def get_active_organisation_membership(
+    connection,
+    user_id: int,
+    organisation_id: int | None = None
+):
+    memberships = connection.execute(
+        """
+        SELECT organisation_id, role
+        FROM organisation_memberships
+        WHERE user_id = ?
+        AND status = 'active'
+        ORDER BY organisation_id
+        """,
+        (user_id,)
+    ).fetchall()
+
+    if not memberships:
+        raise HTTPException(
+            status_code=403,
+            detail="No active organisation membership."
+        )
+
+    if organisation_id is None:
+        if len(memberships) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail="X-Organisation-ID header is required."
+            )
+
+        return memberships[0]
+
+    for membership in memberships:
+        if membership["organisation_id"] == organisation_id:
+            return membership
+
+    raise HTTPException(
+        status_code=403,
+        detail="No active membership in the selected organisation."
+    )
 
 initialize_database(
     admin_token=os.getenv("CONTINUITYPROOF_API_KEY")
@@ -224,7 +263,40 @@ def logout_user(
     finally:
         connection.close()
 
+@app.get("/organisations")
+def list_user_organisations(
+    user_id: int = Depends(verify_api_key)
+):
+    connection = get_connection()
+
+    try:
+        organisations = connection.execute(
+            """
+            SELECT
+                o.id AS organisation_id,
+                o.name AS organisation_name,
+                om.role
+            FROM organisations o
+            JOIN organisation_memberships om
+                ON om.organisation_id = o.id
+            WHERE om.user_id = ?
+            AND om.status = 'active'
+            ORDER BY o.name
+            """,
+            (user_id,)
+        ).fetchall()
+
+        return [
+            dict(organisation)
+            for organisation in organisations
+        ]
+
+    finally:
+        connection.close()
+
+
 @app.post("/auth/register", status_code=201)
+
 def register_user(user: UserRegister):
     connection = get_connection()
 
@@ -348,29 +420,18 @@ def home():
 @app.post("/assets", status_code=201)
 def register_asset(
     asset: AssetCreate,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
 
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         organisation_id = membership["organisation_id"]
         if asset.hostname and asset.hostname.strip():
@@ -428,28 +489,17 @@ def register_asset(
 @app.get("/assets/{asset_id}")
 def get_asset(
     asset_id: int,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         organisation_id = membership["organisation_id"]
 
@@ -476,28 +526,17 @@ def get_asset(
 def update_asset(
     asset_id: int,
     asset: AssetCreate,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id, role
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         if membership["role"] != "org_admin":
             raise HTTPException(
@@ -573,28 +612,17 @@ def update_asset(
 
 @app.get("/assets")
 def list_assets(
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         organisation_id = membership["organisation_id"]
 
@@ -615,28 +643,17 @@ def list_assets(
 @app.delete("/assets/{asset_id}")
 def delete_asset(
     asset_id: int,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id, role
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         if membership["role"] != "org_admin":
             raise HTTPException(
@@ -681,28 +698,17 @@ def delete_asset(
 @app.post("/assets/{asset_id}/evidence/collect", status_code=201)
 def collect_asset_evidence(
     asset_id: int,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         organisation_id = membership["organisation_id"]
 
@@ -750,28 +756,17 @@ def collect_asset_evidence(
 @app.get("/assets/{asset_id}/recovery-assessment")
 def get_asset_recovery_assessment(
     asset_id: int,
-    user_id: int = Depends(verify_api_key)
+    user_id: int = Depends(verify_api_key),
+    organisation_id: int | None = Header(default=None, alias="X-Organisation-ID")
 ):
     connection = get_connection()
 
     try:
-        membership = connection.execute(
-            """
-            SELECT organisation_id
-            FROM organisation_memberships
-            WHERE user_id = ?
-            AND status = 'active'
-            ORDER BY id
-            LIMIT 1
-            """,
-            (user_id,)
-        ).fetchone()
-
-        if membership is None:
-            raise HTTPException(
-                status_code=403,
-                detail="No active organisation membership."
-            )
+        membership = get_active_organisation_membership(
+            connection,
+            user_id,
+            organisation_id
+        )
 
         organisation_id = membership["organisation_id"]
 

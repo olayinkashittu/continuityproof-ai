@@ -688,3 +688,134 @@ def test_user_cannot_delete_another_users_asset(client):
     )
 
     assert owner_check.status_code == 200
+
+
+def test_user_with_multiple_organisations_must_select_one(client):
+    token = create_user_and_login(client, "multi_org_user")
+
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+
+    connection = main.get_connection()
+
+    try:
+        user = connection.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("multi_org_user",)
+        ).fetchone()
+
+        original_membership = connection.execute(
+            """
+            SELECT organisation_id
+            FROM organisation_memberships
+            WHERE user_id = ?
+            AND status = 'active'
+            """,
+            (user["id"],)
+        ).fetchone()
+
+        original_org_id = original_membership["organisation_id"]
+
+        cursor = connection.execute(
+            """
+            INSERT INTO organisations (name, created_by)
+            VALUES (?, ?)
+            """,
+            ("Second Test Organisation", user["id"])
+        )
+
+        second_org_id = cursor.lastrowid
+
+        connection.execute(
+            """
+            INSERT INTO organisation_memberships (
+                organisation_id, user_id, role, status
+            )
+            VALUES (?, ?, 'org_admin', 'active')
+            """,
+            (second_org_id, user["id"])
+        )
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+    missing_selection = client.get(
+        "/assets",
+        headers=headers
+    )
+
+    assert missing_selection.status_code == 400
+
+    second_org_headers = {
+        **headers,
+        "X-Organisation-ID": str(second_org_id)
+    }
+
+    create_response = client.post(
+        "/assets",
+        headers=second_org_headers,
+        json={
+            "asset_name": "Second Organisation Server",
+            "asset_type": "Windows Server",
+            "hostname": "SECOND-ORG-SRV01",
+            "operating_system": "Windows Server 2022",
+            "environment": "testing"
+        }
+    )
+
+    assert create_response.status_code == 201
+
+    second_org_assets = client.get(
+        "/assets",
+        headers=second_org_headers
+    )
+
+    assert second_org_assets.status_code == 200
+    assert len(second_org_assets.json()) == 1
+
+    original_org_headers = {
+        **headers,
+        "X-Organisation-ID": str(original_org_id)
+    }
+
+    original_org_assets = client.get(
+        "/assets",
+        headers=original_org_headers
+    )
+
+    assert original_org_assets.status_code == 200
+    assert original_org_assets.json() == []
+
+    invalid_selection = client.get(
+        "/assets",
+        headers={
+            **headers,
+            "X-Organisation-ID": "999999"
+        }
+    )
+
+    assert invalid_selection.status_code == 403
+
+def test_user_can_only_list_their_active_organisations(client):
+    token = create_user_and_login(client, "organisation_list_user")
+
+    response = client.get(
+        "/organisations",
+        headers={
+            "Authorization": f"Bearer {token}"
+        }
+    )
+
+    assert response.status_code == 200
+
+    organisations = response.json()
+
+    assert len(organisations) == 1
+    assert organisations[0]["organisation_id"] > 0
+    assert organisations[0]["organisation_name"] == (
+        "organisation_list_user Organisation"
+    )
+    assert organisations[0]["role"] == "org_admin"

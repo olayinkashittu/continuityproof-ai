@@ -143,6 +143,101 @@
             color: #64748b;
             padding: 25px;
         }
+/* CONTINUITYPROOF OPERATIONS DASHBOARD */
+
+:root {
+    --navy: #102b50;
+    --blue: #1761b1;
+    --background: #f4f7fb;
+    --border: #e2e8f0;
+    --muted: #64748b;
+}
+
+body {
+    background: var(--background);
+    color: #172033;
+    line-height: 1.5;
+}
+
+header {
+    background: linear-gradient(120deg, #102b50, #174778);
+    padding: 28px 5%;
+    border-bottom: 3px solid #3984d6;
+}
+
+header h1 {
+    font-size: 26px;
+    letter-spacing: -0.5px;
+}
+
+main {
+    max-width: 1380px;
+    margin: 30px auto;
+}
+
+.panel {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 3px 12px #17203308;
+    padding: 24px;
+}
+
+.grid {
+    gap: 20px;
+}
+
+button {
+    font-weight: 600;
+    transition: background 0.2s ease;
+}
+
+input {
+    min-height: 43px;
+    background: #fff;
+}
+
+.asset {
+    padding: 18px 0;
+    border-top: 1px solid var(--border);
+}
+
+.asset strong {
+    font-size: 16px;
+}
+
+.muted {
+    color: var(--muted);
+}
+
+#assetCount {
+    font-size: 32px;
+    color: var(--navy);
+    margin: 8px 0;
+}
+
+#results {
+    min-height: 100px;
+    max-height: 480px;
+    overflow: auto;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+@media (max-width: 650px) {
+    main {
+        margin: 16px auto;
+        padding: 0 12px;
+    }
+
+    .panel {
+        padding: 17px;
+    }
+
+    header {
+        padding: 22px 18px;
+    }
+}
+
     </style>
 </head>
 
@@ -244,6 +339,30 @@
     <!-- AUTHENTICATED DASHBOARD -->
 
     <div id="dashboard" hidden>
+
+<section class="panel account-info" id="workspaceBar">
+
+    <div>
+        <strong>Active workspace</strong>
+        <p class="muted" id="organisationName">
+            Organisation information loading...
+        </p>
+    </div>
+
+<div>
+    <span class="muted">Signed in as</span>
+    <strong id="workspaceUsername">User</strong>
+
+    <label for="organisationSelect">Active organisation</label>
+
+    <select id="organisationSelect">
+        <option value="">Loading organisations...</option>
+    </select>
+
+    <p class="muted" id="organisationRole"></p>
+</div>
+
+</section>
 
         <section class="panel account-info">
 
@@ -376,8 +495,9 @@
 
     // SESSION MANAGEMENT
 
-    let accessToken = "";
-    let currentUsername = "";
+let accessToken = "";
+let currentUsername = "";
+let activeOrganisationId = "";
 
     const authPanel = document.getElementById("authPanel");
     const dashboard = document.getElementById("dashboard");
@@ -406,7 +526,7 @@
 
 
     function showLogin() {
-
+        activeOrganisationId = "";
         accessToken = "";
         currentUsername = "";
 
@@ -435,9 +555,13 @@
             ...(options.headers || {})
         };
 
-        if (accessToken) {
-            headers["Authorization"] = "Bearer " + accessToken;
-        }
+if (accessToken) {
+    headers["Authorization"] = "Bearer " + accessToken;
+}
+
+if (activeOrganisationId) {
+    headers["X-Organisation-ID"] = activeOrganisationId;
+}
 
         const response = await fetch(url, {
             ...options,
@@ -467,61 +591,147 @@
         return data;
     }
 
+// LOAD USER ORGANISATIONS
 
-    // LOGIN
+async function loadOrganisations() {
+    const select = document.getElementById("organisationSelect");
+    const roleDisplay = document.getElementById("organisationRole");
+    const organisationName = document.getElementById("organisationName");
 
-    async function loginUser(username, password) {
+    activeOrganisationId = "";
+    select.replaceChildren();
 
-        const response = await fetch("/auth/login", {
+    const organisations = await apiRequest("/organisations");
 
-            method: "POST",
-
-            headers: {
-                "Content-Type": "application/json"
-            },
-
-            body: JSON.stringify({
-                username: username,
-                password: password
-            })
-
-        });
-
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-            throw new Error(
-                data.detail || "Login failed."
-            );
-        }
-
-        if (!data.access_token) {
-            throw new Error(
-                "The server did not return an access token."
-            );
-        }
-
-        accessToken = data.access_token;
-        currentUsername = data.username || username;
-
-        sessionStorage.setItem(
-            "continuityproof_token",
-            accessToken
-        );
-
-        sessionStorage.setItem(
-            "continuityproof_username",
-            currentUsername
-        );
-
-        showDashboard(currentUsername);
-
-        await apiRequest("/health");
-
-        await loadAssets();
-
+    if (organisations.length === 0) {
+        select.add(new Option("No active organisation", ""));
+        organisationName.textContent = "No active organisation.";
+        roleDisplay.textContent = "No active organisation membership.";
+        return false;
     }
 
+    select.add(new Option("Select an organisation", ""));
+
+    organisations.forEach(organisation => {
+        const option = new Option(
+            organisation.organisation_name,
+            String(organisation.organisation_id)
+        );
+
+        option.dataset.role = organisation.role;
+        select.add(option);
+    });
+
+    if (organisations.length === 1) {
+        select.value = String(organisations[0].organisation_id);
+        activeOrganisationId = select.value;
+
+        organisationName.textContent =
+            organisations[0].organisation_name;
+
+        roleDisplay.textContent =
+            "Role: " + organisations[0].role;
+
+        return true;
+    }
+
+    organisationName.textContent = "Choose your active workspace.";
+
+    roleDisplay.textContent =
+        organisations.length + " organisations available. Select a workspace.";
+
+    return false;
+}
+
+
+// ORGANISATION WORKSPACE SELECTION
+
+document.getElementById("organisationSelect").addEventListener(
+    "change",
+    async function() {
+        const select = document.getElementById("organisationSelect");
+        const selectedOption = select.options[select.selectedIndex];
+
+        activeOrganisationId = select.value;
+
+        if (!activeOrganisationId) {
+            document.getElementById("organisationName").textContent =
+                "No organisation selected.";
+
+            document.getElementById("organisationRole").textContent = "";
+
+            document.getElementById("assetList").textContent =
+                "Select an organisation to load assets.";
+
+            document.getElementById("assetCount").textContent = "0";
+
+            document.getElementById("results").textContent =
+                "Your results will appear here.";
+
+            return;
+        }
+
+        document.getElementById("organisationName").textContent =
+            selectedOption.textContent;
+
+        document.getElementById("organisationRole").textContent =
+            "Role: " + selectedOption.dataset.role;
+
+        document.getElementById("results").textContent =
+            "Your results will appear here.";
+
+        await loadAssets();
+    }
+);
+
+// USER LOGIN
+
+async function loginUser(username, password) {
+    const response = await fetch("/auth/login", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            username: username,
+            password: password
+        })
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new Error(data.detail || "Login failed.");
+    }
+
+    if (!data.access_token) {
+        throw new Error("The server did not return an access token.");
+    }
+
+    accessToken = data.access_token;
+    currentUsername = data.username || username;
+
+    sessionStorage.setItem("continuityproof_token", accessToken);
+    sessionStorage.setItem("continuityproof_username", currentUsername);
+
+    showDashboard(currentUsername);
+
+    document.getElementById("workspaceUsername").textContent =
+        currentUsername;
+
+    await apiRequest("/health");
+
+    const hasOrganisation = await loadOrganisations();
+
+    if (hasOrganisation) {
+        await loadAssets();
+    } else {
+        document.getElementById("assetList").textContent =
+            "Select an organisation to load assets.";
+
+        document.getElementById("assetCount").textContent = "0";
+    }
+}
 
     document.getElementById("loginForm").addEventListener(
         "submit",
@@ -683,79 +893,66 @@ document.getElementById("logoutButton").addEventListener(
     }
 );
 
-    // LOAD USER ASSETS
+// LOAD USER ASSETS
 
-    async function loadAssets() {
+async function loadAssets() {
+    if (!activeOrganisationId) {
+        document.getElementById("assetList").textContent =
+            "Select an organisation to load assets.";
 
-        try {
-
-            const assets = await apiRequest("/assets");
-
-            document.getElementById("assetCount").textContent =
-                assets.length;
-
-            const container = document.getElementById("assetList");
-
-            container.replaceChildren();
-
-            if (assets.length === 0) {
-
-                container.textContent =
-                    "No assets registered yet.";
-
-                return;
-            }
-
-            assets.forEach(asset => {
-
-                const item = document.createElement("div");
-
-                item.className = "asset";
-
-                const heading = document.createElement("strong");
-
-                heading.textContent = asset.asset_name;
-
-                const details = document.createElement("p");
-
-                details.textContent =
-                    asset.asset_type + " | " +
-                    (asset.hostname || "No hostname");
-
-                const collectButton = document.createElement("button");
-
-                collectButton.textContent = "Collect evidence";
-
-                collectButton.onclick = () =>
-                    collectEvidence(asset.id);
-
-                const assessButton = document.createElement("button");
-
-                assessButton.textContent = "Assess recovery";
-
-                assessButton.onclick = () =>
-                    assessRecovery(asset.id);
-
-                item.append(
-                    heading,
-                    details,
-                    collectButton,
-                    assessButton
-                );
-
-                container.appendChild(item);
-
-            });
-
-        } catch (error) {
-
-            document.getElementById("assetList").textContent =
-                error.message;
-
-        }
-
+        document.getElementById("assetCount").textContent = "0";
+        return;
     }
 
+    try {
+        const assets = await apiRequest("/assets");
+
+        document.getElementById("assetCount").textContent =
+            assets.length;
+
+        const container = document.getElementById("assetList");
+        container.replaceChildren();
+
+        if (assets.length === 0) {
+            container.textContent = "No assets registered yet.";
+            return;
+        }
+
+        assets.forEach(asset => {
+            const item = document.createElement("div");
+            item.className = "asset";
+
+            const heading = document.createElement("strong");
+            heading.textContent = asset.asset_name;
+
+            const details = document.createElement("p");
+            details.textContent =
+                asset.asset_type + " | " +
+                (asset.hostname || "No hostname");
+
+            const collectButton = document.createElement("button");
+            collectButton.textContent = "Collect evidence";
+            collectButton.onclick = () => collectEvidence(asset.id);
+
+            const assessButton = document.createElement("button");
+            assessButton.textContent = "Assess recovery";
+            assessButton.onclick = () => assessRecovery(asset.id);
+
+            item.append(
+                heading,
+                details,
+                collectButton,
+                assessButton
+            );
+
+            container.appendChild(item);
+        });
+
+    } catch (error) {
+        document.getElementById("assetList").textContent =
+            error.message;
+    }
+}
 
     // REGISTER ASSET
 
@@ -840,7 +1037,6 @@ document.getElementById("logoutButton").addEventListener(
 
     }
 
-
     // RECOVERY ASSESSMENT
 
     async function assessRecovery(id) {
@@ -882,49 +1078,51 @@ document.getElementById("logoutButton").addEventListener(
     );
 
 
-    // RESTORE SESSION AFTER PAGE REFRESH
+// RESTORE SESSION AFTER PAGE REFRESH
 
-    async function restoreSession() {
+async function restoreSession() {
+    const savedToken = sessionStorage.getItem(
+        "continuityproof_token"
+    );
 
-        const savedToken = sessionStorage.getItem(
-            "continuityproof_token"
-        );
+    const savedUsername = sessionStorage.getItem(
+        "continuityproof_username"
+    );
 
-        const savedUsername = sessionStorage.getItem(
-            "continuityproof_username"
-        );
-
-        if (!savedToken) {
-            return;
-        }
-
-        accessToken = savedToken;
-
-        try {
-
-            await apiRequest("/assets");
-
-            showDashboard(savedUsername || "User");
-
-            await loadAssets();
-
-        } catch (error) {
-
-            if (accessToken) {
-
-                showLogin();
-
-                setStatus(
-                    "Please log in again. " + error.message,
-                    "error"
-                );
-
-            }
-
-        }
-
+    if (!savedToken) {
+        return;
     }
 
+    accessToken = savedToken;
+
+    try {
+        await apiRequest("/health");
+
+        showDashboard(savedUsername || "User");
+
+        document.getElementById("workspaceUsername").textContent =
+            savedUsername || "User";
+
+        const hasOrganisation = await loadOrganisations();
+
+        if (hasOrganisation) {
+            await loadAssets();
+        } else {
+            document.getElementById("assetList").textContent =
+                "Select an organisation to load assets.";
+
+            document.getElementById("assetCount").textContent = "0";
+        }
+
+    } catch (error) {
+        showLogin();
+
+        setStatus(
+            "Please log in again. " + error.message,
+            "error"
+        );
+    }
+}
 
     restoreSession();
 

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from backend.app.recovery.freshness import evaluate_evidence_freshness
 
+
 def _decode_evidence_data(raw_data):
     """Decode stored evidence JSON without inventing missing information."""
     if isinstance(raw_data, dict):
@@ -75,9 +76,34 @@ def assess_recovery_readiness(
                 "operating_system": asset.get("operating_system"),
                 "environment": asset.get("environment"),
             },
-            
             "assessment_status": "insufficient_evidence",
             "confidence": 0,
+            "confidence_breakdown": {
+                "metric": "evidence_collection_confidence",
+                "calculation": (
+                    "Successful evidence records / records received × 100"
+                ),
+                "collection_success": {
+                    "status": "not_evaluated",
+                    "score_percentage": 0,
+                    "successful_records": 0,
+                    "records_received": 0,
+                },
+                "source_provenance": {
+                    "status": "not_verified",
+                    "explanation": "No evidence was supplied.",
+                },
+                "service_coverage": {
+                    "status": "not_evaluated",
+                    "explanation": (
+                        "No approved asset-role service baseline was supplied."
+                    ),
+                },
+                "freshness": {
+                    "status": "not_evaluated",
+                    "explanation": "No evidence was supplied.",
+                },
+            },
             "evidence_summary": {
                 "records_received": 0,
                 "successful_records": 0,
@@ -85,7 +111,6 @@ def assess_recovery_readiness(
                 "collection_types": [],
                 "timestamps": [],
             },
-
             "service_health": [],
             "dependency_analysis": [
                 {
@@ -175,6 +200,9 @@ def assess_recovery_readiness(
                 "collected_at": collected_at,
             })
 
+    # Assess observed service health.
+    # Observations do not prove recovery readiness.
+
     service_health = []
 
     for service_name, observations in sorted(
@@ -187,9 +215,17 @@ def assess_recovery_readiness(
 
         if "stopped" in statuses or "failed" in statuses:
             health_status = "failure_observed"
+
+            findings.append(
+                f"{service_name.upper()} has evidence of a stopped "
+                "or failed state. Its recovery impact requires "
+                "administrator review."
+            )
+
             risks.append(
                 f"{service_name.upper()} has evidence of a stopped or failed state."
             )
+
             recommendations.append(
                 f"Ask an authorised administrator to investigate "
                 f"{service_name.upper()} and assess its recovery impact."
@@ -200,6 +236,7 @@ def assess_recovery_readiness(
 
         else:
             health_status = "inconclusive"
+
             findings.append(
                 f"{service_name.upper()} has incomplete or inconsistent status evidence."
             )
@@ -210,8 +247,9 @@ def assess_recovery_readiness(
             "observations": observations,
         })
 
-    # Active Directory depends on DNS. This is a known
-    # dependency rule, not proof that either service works.
+    # Active Directory depends on DNS.
+    # This is a known dependency rule, not proof that either service works.
+
     ad_observations = service_observations.get(
         "active directory", []
     )
@@ -224,12 +262,15 @@ def assess_recovery_readiness(
 
         if "stopped" in dns_statuses or "failed" in dns_statuses:
             dependency_status = "risk_identified"
+
             risks.append(
                 "DNS has evidence of failure, creating a potential "
                 "dependency risk for Active Directory."
             )
+
         elif dns_statuses == {"running"}:
             dependency_status = "dns_running_observed"
+
         else:
             dependency_status = "inconclusive"
 
@@ -241,16 +282,19 @@ def assess_recovery_readiness(
 
     elif ad_observations and not dns_observations:
         dependency_status = "missing_dns_evidence"
+
         dependency_explanation = (
             "Active Directory evidence exists, but no DNS service "
             "evidence was supplied to assess this dependency."
         )
+
         risks.append(
             "DNS dependency evidence is missing for Active Directory."
         )
 
     else:
         dependency_status = "not_assessed"
+
         dependency_explanation = (
             "Active Directory service evidence was not supplied. "
             "Its operational state and DNS dependency could not be assessed."
@@ -262,8 +306,9 @@ def assess_recovery_readiness(
         "explanation": dependency_explanation,
     }]
 
-        # Evaluate evidence freshness only when an approved
+    # Evaluate evidence freshness only when an approved
     # freshness policy has been supplied.
+
     timestamp_assessment = []
 
     for timestamp in timestamps:
@@ -284,74 +329,62 @@ def assess_recovery_readiness(
             "explanation": freshness_result["explanation"],
         })
 
+    # Confidence measures successful evidence collection only.
+    # It is not a measure of infrastructure health or recovery success.
 
-    # Calculate evidence-based assessment confidence.
-    # This score is not a prediction of recovery success.
-
-    collection_score = (
+    collection_success_rate = (
         successful_records / len(records)
-    ) * 25
+    ) * 100
 
-    # Simulated or unrecognised sources receive no
-    # source-reliability credit.
-    source_score = (
-        25
-        if collection_types
-        and collection_types == {"live"}
-        else 0
-    )
+    confidence_score = round(collection_success_rate)
 
-    # Assess service coverage without assuming that
-    # unobserved services are healthy.
-    if asset.get("asset_type") == "Active Directory":
-        required_services = {"active directory", "dns"}
-        observed_services = set(service_observations)
-        coverage_score = (
-            len(required_services & observed_services)
-            / len(required_services)
-        ) * 25
-    else:
-        coverage_score = (
-            25 if service_observations else 0
-        )
-
-    # Exclude freshness when no approved policy exists.
-    freshness_scores = [
-        1 if item["freshness"] == "current" else 0
-        for item in timestamp_assessment
-    ]
-
-    scoring_dimensions = [
-        collection_score,
-        source_score,
-        coverage_score,
-    ]
-
-    if max_age_days is not None:
-        freshness_score = (
-            sum(freshness_scores) / len(freshness_scores) * 25
-            if freshness_scores
-            else 0
-        )
-        scoring_dimensions.append(freshness_score)
-
-    confidence_score = round(
-        sum(scoring_dimensions)
-        / (len(scoring_dimensions) * 25)
-        * 100
-    )
+    confidence_breakdown = {
+        "metric": "evidence_collection_confidence",
+        "calculation": (
+            "Successful evidence records / records received × 100"
+        ),
+        "collection_success": {
+            "status": "evaluated",
+            "score_percentage": confidence_score,
+            "successful_records": successful_records,
+            "records_received": len(records),
+        },
+        "source_provenance": {
+            "status": "not_verified",
+            "explanation": (
+                "Collection type labels alone do not authenticate "
+                "the origin or integrity of evidence."
+            ),
+        },
+        "service_coverage": {
+            "status": "not_evaluated",
+            "explanation": (
+                "No approved asset-role service baseline was supplied."
+            ),
+        },
+        "freshness": {
+            "status": (
+                "evaluated" if max_age_days is not None
+                else "not_evaluated"
+            ),
+            "explanation": (
+                "Freshness is assessed separately using the supplied "
+                "evidence freshness policy."
+                if max_age_days is not None
+                else "No approved evidence freshness policy was provided."
+            ),
+        },
+    }
 
     if failed_records:
         findings.append(
             f"{failed_records} evidence record(s) did not report successful collection."
         )
 
-    if not any(
-        item["status"] == "failure_observed"
-        for item in service_health
-    ) and not findings:
+    if not findings and not risks:
         findings.append(
-            "No service failure was identified in the supplied evidence."
+            "No service failure was identified in the supplied evidence. "
+            "This does not establish complete service coverage or recovery readiness."
         )
 
     recommendations.append(
@@ -365,7 +398,11 @@ def assess_recovery_readiness(
 
     limitations = [
         "Evidence collection success does not prove infrastructure recovery.",
-        "Evidence freshness has not been evaluated against an approved policy.",
+        "Evidence freshness has not been evaluated against an approved policy."
+        if max_age_days is None
+        else "Evidence freshness was assessed against the supplied policy.",
+        "No approved asset-role service baseline was supplied, so service coverage was not evaluated.",
+        "Source provenance has not been independently authenticated.",
         "Only explicitly supplied service observations were assessed.",
         "No successful recovery claim can be made without a completed and verified recovery test.",
     ]
@@ -388,6 +425,7 @@ def assess_recovery_readiness(
         },
         "assessment_status": "assessment_completed",
         "confidence": confidence_score,
+        "confidence_breakdown": confidence_breakdown,
         "evidence_summary": {
             "records_received": len(records),
             "successful_records": successful_records,
