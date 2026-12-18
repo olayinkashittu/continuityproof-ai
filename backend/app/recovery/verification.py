@@ -285,7 +285,29 @@ def assess_recovery_readiness(
             for observation in observations
         })
 
-        if "stopped" in statuses or "failed" in statuses:
+        if (
+            "running" in statuses
+            and ({"stopped", "failed"} & set(statuses))
+        ):
+            health_status = "contradiction_detected"
+
+            findings.append(
+                f"{service_name.upper()} has conflicting service "
+                "status observations. Administrator investigation "
+                "is required."
+            )
+
+            risks.append(
+                f"{service_name.upper()} has conflicting evidence "
+                "that prevents a reliable health assessment."
+            )
+
+            recommendations.append(
+                f"Ask an authorised administrator to investigate "
+                f"the conflicting {service_name.upper()} observations."
+            )
+
+        elif "stopped" in statuses or "failed" in statuses:
             health_status = "failure_observed"
 
             findings.append(
@@ -303,14 +325,14 @@ def assess_recovery_readiness(
                 f"{service_name.upper()} and assess its recovery impact."
             )
 
-        elif all(status == "running" for status in statuses):
+        elif statuses == {"running"}:
             health_status = "running_observed"
 
         else:
             health_status = "inconclusive"
 
             findings.append(
-                f"{service_name.upper()} has incomplete or inconsistent status evidence."
+                f"{service_name.upper()} has incomplete or inconclusive status evidence."
             )
 
         service_health.append({
@@ -333,6 +355,88 @@ def assess_recovery_readiness(
         }
 
         if "stopped" in dns_statuses or "failed" in dns_statuses:
+            dependency_status = "risk_identified"
+
+            risks.append(
+                "DNS has evidence of failure, creating a potential "
+                "dependency risk for Active Directory."
+            )
+
+        elif dns_statuses == {"running"}:
+            dependency_status = "dns_running_observed"
+
+        else:
+            dependency_status = "inconclusive"
+        if (
+            "running" in dns_statuses
+            and ({"stopped", "failed"} & dns_statuses)
+        ):
+            dependency_status = "contradiction_detected"
+
+            risks.append(
+                "DNS has conflicting service status observations. "
+                "The Active Directory dependency cannot be reliably assessed."
+            )
+
+            recommendations.append(
+                "Ask an authorised administrator to reconcile "
+                "the conflicting DNS evidence."
+            )
+
+        elif "stopped" in dns_statuses or "failed" in dns_statuses:
+            dependency_status = "risk_identified"
+
+            risks.append(
+                "DNS has evidence of failure, creating a potential "
+                "dependency risk for Active Directory."
+            )
+
+        elif dns_statuses == {"running"}:
+            dependency_status = "dns_running_observed"
+
+        else:
+            dependency_status = "inconclusive"
+
+        dependency_explanation = (
+            "Active Directory depends on DNS. The available DNS "
+            "service observations do not establish successful "
+            "domain resolution, authentication, or recovery."
+        )
+
+    elif ad_observations and not dns_observations:
+        dependency_status = "missing_dns_evidence"
+
+        dependency_explanation = (
+            "Active Directory evidence exists, but no DNS service "
+            "evidence was supplied to assess this dependency."
+        )
+
+        risks.append(
+            "DNS dependency evidence is missing for Active Directory."
+        )
+
+    if ad_observations and dns_observations:
+        dns_statuses = {
+            item["status"] for item in dns_observations
+        }
+
+        if (
+            "running" in dns_statuses
+            and ({"stopped", "failed"} & dns_statuses)
+        ):
+            dependency_status = "contradiction_detected"
+
+            risks.append(
+                "DNS has conflicting service status observations. "
+                "The Active Directory dependency cannot be reliably assessed."
+            )
+
+            recommendations.append(
+                "Ask an authorised administrator to reconcile "
+                "the conflicting DNS evidence."
+            )
+
+        elif "stopped" in dns_statuses or "failed" in dns_statuses:
             dependency_status = "risk_identified"
 
             risks.append(

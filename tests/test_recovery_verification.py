@@ -226,3 +226,57 @@ def test_backup_and_recovery_test_are_not_claimed_as_verified(
     )
 
     assert report["recovery_verified"] is False
+
+def test_conflicting_dns_observations_are_reported_as_contradiction(
+    test_asset,
+):
+    first = make_evidence(
+        {
+            "services": [
+                {"name": "Active Directory", "status": "running"},
+                {"name": "DNS", "status": "running"},
+            ],
+        },
+        evidence_id=101,
+        collected_at="2026-12-01T10:00:00+00:00",
+    )
+
+    second = make_evidence(
+        {
+            "services": [
+                {"name": "DNS", "status": "stopped"},
+            ],
+        },
+        evidence_id=102,
+        collected_at="2026-12-02T10:00:00+00:00",
+    )
+
+    result = assess_recovery_readiness(
+        test_asset,
+        [first, second],
+    )
+
+    dns = next(
+        item for item in result["service_health"]
+        if item["service"].lower() == "dns"
+    )
+
+    assert dns["status"] == "contradiction_detected"
+    assert len(dns["observations"]) == 2
+
+    assert {
+        observation["evidence_id"]
+        for observation in dns["observations"]
+    } == {101, 102}
+
+    assert {
+        observation["collected_at"]
+        for observation in dns["observations"]
+    } == {
+        "2026-12-01T10:00:00+00:00",
+        "2026-12-02T10:00:00+00:00",
+    }
+
+    assert result["dependency_analysis"][0]["status"] == (
+        "contradiction_detected"
+    )
